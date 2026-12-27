@@ -14,6 +14,7 @@ import (
 	"github.com/hivecommons/dibs/pkg/match"
 	"github.com/hivecommons/dibs/pkg/news"
 	"github.com/hivecommons/dibs/pkg/notify"
+	"github.com/hivecommons/dibs/pkg/ratelimit"
 	"github.com/hivecommons/dibs/pkg/registry"
 	"github.com/hivecommons/dibs/pkg/settle"
 	"github.com/hivecommons/dibs/pkg/store"
@@ -37,4 +38,7 @@ type Deps struct {
 	Issues *settle.HTTPClient
 	// Notify is the in-app notification store (nil disables).
 	Notify *notify.Store
+	// Limiter meters idea creation, intake, refinement and edits per ideator
+	// (nil disables rate limiting — tests only; main always wires it).
+	Limiter *ratelimit.Limiter
 }

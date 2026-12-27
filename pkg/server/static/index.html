@@ -159,6 +159,7 @@ textarea.md { font-family: var(--font-mono); font-size: .88rem; min-height: 220p
   .intake-level i { display: none; }
   .intake-level .lvl-num { display: inline; }
 }
+#intake-save[hidden] { display: none; }
 .intake-status.err { color: var(--red); }
 .intake-status.warn { color: var(--amber); }
 .pill.recording { border-color: var(--amber); color: var(--amber); background: rgba(244,199,95,.08); }
@@ -1085,6 +1086,7 @@ details.how-details .how-body { padding: 16px 18px; }
       <button type="button" class="pill small" id="btn-intake-pause" hidden>Pause</button>
       <span class="intake-level" id="intake-level" hidden aria-hidden="true" title="Microphone level"><span class="lvl-label">Mic</span><i></i><i></i><i></i><i></i><i></i><span class="lvl-num" id="intake-level-num">0%</span></span>
       <span class="intake-status" id="intake-status" role="status" aria-live="polite"></span>
+      <a class="pill small" id="intake-save" hidden>Save recording</a>
     </div>
     <div class="intake-status" id="intake-note" hidden>Recording? Make sure everyone being recorded knows. Keep this screen open while you record.</div>
     <div class="meter-wrap">
@@ -1295,7 +1297,11 @@ hive-contribute connect https://hive.hivecommons.dev/hive/HIVE_ID</code>
     return r.text().then(function (text) {
       var j = null;
       if (text) { try { j = JSON.parse(text); } catch (e) { j = null; } }
-      if (!r.ok) throw new Error(j && j.error ? j.error : ('HTTP ' + r.status));
+      if (!r.ok) {
+        var e = new Error(j && j.error ? j.error : ('HTTP ' + r.status));
+        e.status = r.status;
+        throw e;
+      }
       if (j === null) throw new Error('HTTP ' + r.status + ': unexpected non-JSON response');
       return j;
     });
@@ -2770,6 +2776,7 @@ hive-contribute connect https://hive.hivecommons.dev/hive/HIVE_ID</code>
   var recordBlobs = [];
   var recordUploadChain = null;
   var recordUploadFailed = false;
+  var recordLimited = '';
   var recordPausedMs = 0;
   var recordPausedAt = 0;
   var recordWakeLock = null;
@@ -2903,6 +2910,16 @@ hive-contribute connect https://hive.hivecommons.dev/hive/HIVE_ID</code>
       return sendChunk(idx, blob, 0);
     }).catch(function () { recordUploadFailed = true; });
   }
+  // offerRecording lets the user save a recording the server did not take: at
+  // the intake limit a retry can be an hour or more away. The link stays until
+  // another recording fails, so a refused new attempt does not remove it.
+  function offerRecording(blobs, info) {
+    var a = $('intake-save');
+    if (a.href) URL.revokeObjectURL(a.href);
+    a.href = URL.createObjectURL(new Blob(blobs, { type: info.type }));
+    a.download = 'idea.' + info.ext;
+    a.hidden = false;
+  }
   function finishRecording() {
     var info = audioFileInfo(recordMime || (recordBlobs[0] && recordBlobs[0].type));
     var session = recordSession;
@@ -2921,7 +2938,9 @@ hive-contribute connect https://hive.hivecommons.dev/hive/HIVE_ID</code>
     }).then(function (res) {
       appendIntakeText(res.text || '', !!res.truncated);
     }).catch(function (e) {
-      setIntakeStatus(e.message, 'err');
+      if (!recordBlobs.length) { setIntakeStatus(e.message, 'err'); return; }
+      offerRecording(recordBlobs, info);
+      setIntakeStatus(e.message + ' Save the recording, then use Attach file to try again.', 'err');
     }).finally(function () {
       $('btn-intake-file').disabled = false;
       $('btn-intake-record').disabled = false;
@@ -2955,6 +2974,7 @@ hive-contribute connect https://hive.hivecommons.dev/hive/HIVE_ID</code>
       recordBlobs = [];
       recordSession = null;
       recordUploadFailed = false;
+      recordLimited = '';
       recordMime = pickRecorderMime();
       var opts = { audioBitsPerSecond: RECORD_BITS_PER_SECOND };
       if (recordMime) opts.mimeType = recordMime;
@@ -2962,15 +2982,23 @@ hive-contribute connect https://hive.hivecommons.dev/hive/HIVE_ID</code>
       recordMime = recorder.mimeType || recordMime;
       var info = audioFileInfo(recordMime);
       // Open the server session first; if that fails the recording still
-      // works and is sent in one request at the end.
+      // works and is sent in one request at the end. A 429 is different:
+      // that request would be refused too, so stop before the user talks on.
       recordUploadChain = api('POST', 'intake/audio', { mime_type: info.type }).then(function (res) {
         recordSession = res.id;
-      }).catch(function () { recordUploadFailed = true; });
+      }).catch(function (e) {
+        recordUploadFailed = true;
+        if (e.status === 429 && recorder && recorder.state !== 'inactive') {
+          recordLimited = e.message;
+          recorder.stop();
+        }
+      });
       recorder.addEventListener('dataavailable', function (ev) { if (ev.data && ev.data.size) queueChunk(ev.data); });
       recorder.addEventListener('stop', function () {
         window.clearInterval(recordTimer);
         setRecordingUI(false);
         stopTracks();
+        if (recordLimited) { recordBlobs = []; setIntakeStatus(recordLimited, 'err'); return; }
         finishRecording();
       });
       recorder.start(RECORD_SLICE_MS);

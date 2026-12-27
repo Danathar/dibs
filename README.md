@@ -100,6 +100,7 @@ deployments also work.
 | `pkg/notify` | In-app notification feed (bell): matches, offers, decisions, issues |
 | `pkg/mcpserver` | Streamable HTTP MCP endpoint exposing Dibs tools (see [Submit ideas from your agent](#submit-ideas-from-your-agent)) |
 | `pkg/intake` | Extracts idea text from uploaded documents or transcribed audio |
+| `pkg/ratelimit` | Per-ideator rolling hour/day budgets for creating, uploading, refining and editing (see [the trust design](docs/idea-intake-trust.md#per-ideator-rate-limits)) |
 | `pkg/game` | Gamification layer — points, levels, badges — recomputed from stored idea state, never a mutable counter |
 | `pkg/catalog` | Builds and searches a separate CNCF project catalog |
 | `pkg/history` | Backfills public GitHub activity for hive-managed repos; persists daily counts for repo index charts |
@@ -123,13 +124,17 @@ deployments also work.
 | `DIBS_GITHUB_TOKEN` | (unset) | **Legacy mode only** for issue creation: when set, Dibs opens the credited issue server-side on accept. Unset (default), the ideator files a prefilled GitHub issue themselves — native attribution. Also used, when present, to authenticate the GitHub lookup that verifies a confirmed issue URL (anonymous otherwise) |
 | `DIBS_ADMINS` | (unset) | Comma-separated, case-insensitive GitHub logins granted admin access (idea-moderation endpoints) |
 | `DIBS_CLANKER_MARKERS` | `hive: agent=,hivecommons-hive[bot],kubestellar-hive[bot]` | Comma-separated, case-insensitive markers matched against PR branch/labels/body/author to classify agent activity |
+| `DIBS_RATE_CREATE_PER_HOUR` / `DIBS_RATE_CREATE_PER_DAY` | `5` / `20` | Per signed-in user: new ideas (web, API and MCP `submit_idea` combined) allowed per rolling hour / 24 h; over it, HTTP 429 with `Retry-After`. `0` = unlimited |
+| `DIBS_RATE_INTAKE_PER_HOUR` / `DIBS_RATE_INTAKE_PER_DAY` | `10` / `30` | Per signed-in user: document/audio uploads and voice recordings allowed per rolling hour / 24 h; over it, HTTP 429 with `Retry-After`. `0` = unlimited |
+| `DIBS_RATE_REFINE_PER_HOUR` / `DIBS_RATE_REFINE_PER_DAY` | `10` / `30` | Per signed-in user: AI refinements allowed per rolling hour / 24 h; over it, HTTP 429 with `Retry-After`. `0` = unlimited |
+| `DIBS_RATE_EDIT_PER_HOUR` / `DIBS_RATE_EDIT_PER_DAY` | `20` / `60` | Per signed-in user: edits to an idea's title or body allowed per rolling hour / 24 h; over it, HTTP 429 with `Retry-After`. `0` = unlimited |
 | `DIBS_INTAKE_MAX_MB` | `25` | Max upload size (MB) accepted for idea-intake file uploads |
 | `DIBS_INTAKE_EXTRACT_WORKER` | _(on)_ | Set to `off` to extract uploaded documents in-process instead of in a memory-limited, time-limited child worker (not recommended: crafted documents can then exhaust the server's memory) |
 | `DIBS_STT_URL` | (unset) | Speech-to-text gateway URL; when set, enables voice/audio idea submission |
 | `DIBS_STT_KEY` | (unset) | API key for the STT gateway |
 | `DIBS_STT_MODEL` | (unset) | Model name routed by the STT gateway |
 
-Voice recording: the browser records at 32 kbps (`audioBitsPerSecond`) and uploads 10 s slices as it goes; the file name and type follow the recorder's real container (webm, ogg or m4a). At 32 kbps the default 25 MB cap (`DIBS_INTAKE_MAX_MB`, which is also the STT request limit for OpenAI-style backends) holds roughly 100 minutes; 30 to 60 minutes is about 7 to 14 MB. A recording that outgrows the cap is refused. Audio is held in a temp file only until transcription and is never kept.
+Voice recording: the browser records at 32 kbps (`audioBitsPerSecond`) and uploads 10 s slices as it goes; the file name and type follow the recorder's real container (webm, ogg or m4a). At 32 kbps the default 25 MB cap (`DIBS_INTAKE_MAX_MB`, which is also the STT request limit for OpenAI-style backends) holds roughly 100 minutes; 30 to 60 minutes is about 7 to 14 MB. A recording that outgrows the cap is refused. If a finished recording cannot be transcribed, for example because the upload limit is reached, the form offers a "Save recording" link so it can be attached later. Audio is held in a temp file only until transcription and is never kept.
 
 Legacy `IDEATE_*` names (the pre-rename prefix) are still honored as
 fallbacks for every `DIBS_*` variable.
@@ -196,6 +201,12 @@ Available tools:
 | `list_my_ideas()` | Required | Lists your ideas with lifecycle phase/status |
 | `get_idea(id)` | Optional for approved public ideas; otherwise required. Ideas not yet approved: author or admin only. Private ideas: author, or owner of a repo holding a pending or accepted offer | Shows detail, moderation state, matches, offers, and settlement state |
 | `list_repos()` | Not required | Lists registered repo venues |
+
+`submit_idea` shares your new-idea budget with the web form and the API: 5 an
+hour and 20 a day by default (`DIBS_RATE_CREATE_*`). Over it, a single call is
+answered with HTTP 429 and `Retry-After` instead of a tool result. In a JSON-RPC
+batch, the refused call returns a tool error and the other calls keep their
+results, so a client should handle both.
 
 ### Token
 
@@ -411,7 +422,8 @@ that could be fetched is submitted and a warning is logged. Long transcripts are
 (following the server's `next_cursor`). When the budget is used up the run
 logs `budget_exhausted=true`; when Dibs answers HTTP 429 it logs
 `rate_limited=true`; either way the run stops and the remaining recordings
-wait for the next run. Descriptions are cut to the 64 KiB idea body limit. The helper never reads or
+wait for the next run. Dibs' own default budget is 5 new ideas an hour and 20 a
+day, so a larger backlog drains over several runs. Descriptions are cut to the 64 KiB idea body limit. The helper never reads or
 copies Plaud's OAuth token (`~/.plaud/tokens-mcp.json`).
 
 The Plaud MCP server is third-party code that `npx` fetches from the registry
@@ -526,8 +538,9 @@ read, idea or not, and each run re-reads two hours behind it, because Flow
 updates a row in place when it finishes formatting. Archived dictations and
 the audio/screenshot columns are never read. Run it where Wispr Flow runs
 (your Mac or PC), from cron or launchd as for Plaud with `wisprflow` in place
-of `plaud`; on macOS the process reading `flow.sqlite` may need Full Disk
-Access. The table schema is community-documented and may change with a Wispr
+of `plaud`. Dibs' own budget of 5 new ideas an hour and 20 a day by default
+applies here too, so a larger backlog drains over several runs. On macOS the
+process reading `flow.sqlite` may need Full Disk Access. The table schema is community-documented and may change with a Wispr
 Flow release; the export-folder path is the fallback.
 
 ## Operations and further reading
@@ -535,7 +548,7 @@ Flow release; the export-folder path is the fallback.
 - [MCP Registry publishing](docs/mcp-registry.md): listing manifest and operator steps for DNS authentication, publication, and verification.
 - [Runbooks](runbooks/): [incident response](runbooks/incident-response.md), [release rollback](runbooks/release-rollback.md), [data recovery](runbooks/data-recovery.md), [SLOs](runbooks/slo.md), and a [postmortem template](runbooks/postmortem-template.md).
 - [CONTRIBUTING.md](CONTRIBUTING.md): DCO sign-off, CI requirements, and code conventions.
-- [Idea intake trust and abuse controls](docs/idea-intake-trust.md): a proposed design, not yet implemented.
+- [Idea intake trust and abuse controls](docs/idea-intake-trust.md): moderation states and per-ideator rate limits are implemented; the quality hint is still a proposal.
 
 ## Development
 

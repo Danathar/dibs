@@ -150,8 +150,9 @@ Settings (CronJob env, all with defaults in `autodeploy.sh`):
 `BACKUP_RETENTION_COUNT` (30), `REPORT_ISSUE` (567), `DRY_RUN` (false),
 `ROLLOUT_TIMEOUT` (300s), `HEALTH_TIMEOUT_SECONDS` (180),
 `HEALTH_INTERVAL_SECONDS` (10), `HEALTH_REQUIRED_SUCCESSES` (3),
-`BACKUP_VOLATILE_FILES` (`repo-news.json`, a cache the app rewrites often,
-whose checksum may change during the copy).
+`BACKUP_VOLATILE_FILES` (`repo-news.json rate-limits.json`: a cache and the
+rate-limit counters, which the app rewrites often, so their checksums may
+change during the copy).
 
 **Pin-bump PR checks.** `pin-bump.yml` opens and pushes the bot PR with a
 GitHub App installation token when the repository secrets `GH_APP_ID` and
@@ -243,6 +244,9 @@ files from its own copy, so during that window:
   background syncs rebuild the hub- and GitHub-derived parts once the
   window closes, but not owner-edited registry fields or notifications
   (see the closing notes);
+- each pod counts per-ideator rate limits in its own memory and overwrites
+  the other's `rate-limits.json`, so attempts made during the window may go
+  uncounted; the budgets are correct again once one pod remains;
 - a chunked voice recording can fail, because its session lives in one
   pod's memory and later chunks may reach the other pod.
 
@@ -349,6 +353,10 @@ the PDB to force a drain through.
 | `DIBS_GITHUB_TOKEN` | Secret (optional) | unset | **Legacy mode only**: when set, Dibs opens the credited issue server-side on accept. Unset (default), the ideator files a prefilled GitHub issue themselves. Also authenticates the GitHub lookup that verifies a confirmed issue URL (anonymous otherwise) |
 | `DIBS_ADMINS` | Secret (optional) | unset | Comma-separated, case-insensitive GitHub logins granted admin access (idea-moderation endpoints) |
 | `DIBS_CLANKER_MARKERS` | ConfigMap (optional) | `hive: agent=,hivecommons-hive[bot],kubestellar-hive[bot]` | Comma-separated, case-insensitive markers matched against PR branch/labels/body/author to classify agent activity |
+| `DIBS_RATE_CREATE_PER_HOUR` / `DIBS_RATE_CREATE_PER_DAY` | ConfigMap (optional) | `5` / `20` | Per-ideator budget for new ideas (web, API and MCP `submit_idea` combined), per rolling hour / 24 h; `0` = unlimited |
+| `DIBS_RATE_INTAKE_PER_HOUR` / `DIBS_RATE_INTAKE_PER_DAY` | ConfigMap (optional) | `10` / `30` | Per-ideator budget for document/audio uploads and voice recordings, per rolling hour / 24 h; `0` = unlimited |
+| `DIBS_RATE_REFINE_PER_HOUR` / `DIBS_RATE_REFINE_PER_DAY` | ConfigMap (optional) | `10` / `30` | Per-ideator budget for AI refinements, per rolling hour / 24 h; `0` = unlimited |
+| `DIBS_RATE_EDIT_PER_HOUR` / `DIBS_RATE_EDIT_PER_DAY` | ConfigMap (optional) | `20` / `60` | Per-ideator budget for edits to an idea's title or body, per rolling hour / 24 h; `0` = unlimited |
 | `DIBS_INTAKE_MAX_MB` | ConfigMap (optional) | `25` | Max upload size (MB) accepted for idea-intake file uploads. `ingress.yaml` pins `nginx.ingress.kubernetes.io/proxy-body-size: "30m"` to stay above this cap; raise both together or ingress-nginx returns 413 first |
 | `DIBS_INTAKE_EXTRACT_WORKER` | ConfigMap (optional) | _(on)_ | Set to `off` to extract uploaded documents in-process instead of in a memory-limited, time-limited child worker (not recommended) |
 | `DIBS_STT_URL` | Secret (optional) | unset | Speech-to-text gateway; unset ⇒ voice/audio idea submission disabled |
@@ -391,8 +399,9 @@ endpoint is not reachable from the public host. Metrics:
 `dibs_http_requests_total{method,route_group,status_class}`,
 `dibs_http_request_duration_seconds{method,route_group,status_class}` (histogram, fixed buckets),
 `dibs_background_job_runs_total{job,result}`,
-`dibs_background_job_last_success_timestamp_seconds{job}` and
-`dibs_match_llm_calls_total{op,outcome}`.
+`dibs_background_job_last_success_timestamp_seconds{job}`,
+`dibs_match_llm_calls_total{op,outcome}` and
+`dibs_rate_limited_total{operation}`.
 
 `deploy/monitoring/` holds a `ServiceMonitor` and a `PrometheusRule`. They
 need the Prometheus Operator CRDs and are deliberately not part of the apply

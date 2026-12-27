@@ -14,6 +14,7 @@ import (
 	"github.com/hivecommons/dibs/pkg/auth"
 	"github.com/hivecommons/dibs/pkg/deps"
 	"github.com/hivecommons/dibs/pkg/match"
+	"github.com/hivecommons/dibs/pkg/ratelimit"
 	"github.com/hivecommons/dibs/pkg/registry"
 	"github.com/hivecommons/dibs/pkg/store"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -35,7 +36,7 @@ const (
 type Config struct {
 	Hub auth.HubClient
 	// Deps is the shared dependency set (pkg/deps). MCP tools currently
-	// read only Store and Registry; embedding the whole set keeps this
+	// use only Store, Registry and Limiter; embedding the whole set keeps this
 	// surface from silently drifting out of sync with the HTTP one when a
 	// new subsystem is added.
 	deps.Deps
@@ -83,7 +84,7 @@ func NewHandler(cfg Config) http.Handler {
 			scheme = p
 		}
 		r.Header.Set(forwardedProto, scheme)
-		mcp.ServeHTTP(w, r)
+		serveWithRejection(mcp, w, r)
 	})
 }
 
@@ -267,6 +268,11 @@ func (t *tools) submitIdea(ctx context.Context, req *mcpsdk.CallToolRequest, in 
 	id, err := t.identity(ctx, req)
 	if err != nil {
 		return nil, submitIdeaOutput{}, err
+	}
+	if t.cfg.Limiter != nil {
+		if err := t.cfg.Limiter.Reserve(ratelimit.OpCreate, id.Username); err != nil {
+			return nil, submitIdeaOutput{}, rejectSubmission(ctx, err)
+		}
 	}
 	idea := &store.Idea{
 		Author:        id.Username,

@@ -13,6 +13,7 @@ import (
 	"github.com/hivecommons/dibs/pkg/auth"
 	"github.com/hivecommons/dibs/pkg/deps"
 	"github.com/hivecommons/dibs/pkg/mcpserver"
+	"github.com/hivecommons/dibs/pkg/ratelimit"
 	"github.com/hivecommons/dibs/pkg/registry"
 	"github.com/hivecommons/dibs/pkg/store"
 )
@@ -20,6 +21,11 @@ import (
 // dibsServer runs the real Dibs MCP handler at /mcp, authenticating the
 // bearer token "hub-token" as alice.
 func dibsServer(t *testing.T) (*httptest.Server, *store.Store) {
+	t.Helper()
+	return dibsServerWithLimiter(t, nil)
+}
+
+func dibsServerWithLimiter(t *testing.T, limiter *ratelimit.Limiter) (*httptest.Server, *store.Store) {
 	t.Helper()
 	st, err := store.New(t.TempDir())
 	if err != nil {
@@ -32,7 +38,7 @@ func dibsServer(t *testing.T) (*httptest.Server, *store.Store) {
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", mcpserver.NewHandler(mcpserver.Config{
 		Hub:  &auth.FakeHub{BearerTokens: map[string]auth.Identity{"hub-token": {Username: "alice", DisplayName: "Alice"}}},
-		Deps: deps.Deps{Store: st, Registry: reg},
+		Deps: deps.Deps{Store: st, Registry: reg, Limiter: limiter},
 	}))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -87,6 +93,26 @@ func TestDibsSinkReports429(t *testing.T) {
 	}
 	if auth != "Bearer hub-token" {
 		t.Fatalf("Authorization = %q", auth)
+	}
+}
+
+// The real server refuses the submission after the handshake; the sink must
+// still see it as rate limiting, not as a failed submission.
+func TestDibsSinkReportsServerBudget(t *testing.T) {
+	limiter, err := ratelimit.New(t.TempDir(), map[ratelimit.Op]ratelimit.Budget{ratelimit.OpCreate: {PerHour: 1}})
+	if err != nil {
+		t.Fatalf("ratelimit.New: %v", err)
+	}
+	srv, st := dibsServerWithLimiter(t, limiter)
+	sink := &DibsSink{Endpoint: srv.URL + "/mcp", Token: "hub-token"}
+	if err := sink.Submit(context.Background(), Idea{Title: "One", Description: "D"}); err != nil {
+		t.Fatalf("Submit within budget: %v", err)
+	}
+	if err := sink.Submit(context.Background(), Idea{Title: "Two", Description: "D"}); !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("err = %v, want ErrRateLimited", err)
+	}
+	if ideas, err := st.ListByAuthor("alice"); err != nil || len(ideas) != 1 {
+		t.Fatalf("ideas = %d, %v; want 1", len(ideas), err)
 	}
 }
 

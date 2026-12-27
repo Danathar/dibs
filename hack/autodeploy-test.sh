@@ -210,6 +210,24 @@ backups() { find "$S/backups" -maxdepth 1 -name 'dibs-data-*.tar' | wc -l | tr -
 	exit 1
 }
 
+# A tar that rewrites $CHANGE first, as the running pod can mid-backup.
+mkdir -p "$TMP/tarbin"
+cat >"$TMP/tarbin/tar" <<STUB
+#!/bin/sh
+case " \$* " in *" -cf "*) printf '{"changed":true}\\n' >"\$CHANGE" ;; esac
+exec $(command -v tar) "\$@"
+STUB
+chmod +x "$TMP/tarbin/tar"
+
+setup rate-limits-change-during-backup
+printf '{}\n' >"$S/data/rate-limits.json"
+CHANGE="$S/data/rate-limits.json" PATH="$TMP/tarbin:$PATH" run_script
+expect_rc 0 && expect_called 'apply -f' && check grep -q 'rate-limits.json changed while copying' "$S/out" && ok || true
+
+setup other-change-during-backup
+CHANGE="$S/data/notifications.json" PATH="$TMP/tarbin:$PATH" run_script
+expect_rc 1 && expect_not_called 'apply -f' && check grep -q 'checksum mismatch for notifications.json' "$S/out" && ok || true
+
 setup in-sync
 printf '%s' "$NEW_IMAGE" >"$ST/live_image"
 run_script

@@ -17,8 +17,9 @@ import (
 const (
 	// DefaultSinceDays bounds how far back the first run looks.
 	DefaultSinceDays = 7
-	// DefaultMaxPerHour and DefaultMaxPerDay match the intake budget per
-	// identity (10/h, 30/24h).
+	// DefaultMaxPerHour and DefaultMaxPerDay bound one helper locally. The
+	// server's own budget for new ideas is lower by default (5/h, 20/24h)
+	// and answers 429, which ends the run like an exhausted local budget.
 	DefaultMaxPerHour = 10
 	DefaultMaxPerDay  = 30
 )

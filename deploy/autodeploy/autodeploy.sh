@@ -42,10 +42,10 @@ set -eu
 # Number of verified pre-rollout backups kept in BACKUP_DIR; older ones are
 # deleted after a new backup verifies.
 : "${BACKUP_RETENTION_COUNT:=30}"
-# Space-separated files the running pod rewrites continuously (derived
-# caches); a checksum change between the manifest and the tar is tolerated
-# for these only.
-: "${BACKUP_VOLATILE_FILES:=repo-news.json}"
+# Space-separated files the running pod rewrites often (a derived cache and
+# the per-ideator rate-limit counters); a checksum change between the
+# manifest and the tar is tolerated for these only.
+: "${BACKUP_VOLATILE_FILES:=repo-news.json rate-limits.json}"
 : "${ISSUE_LABEL:=auto-rollout}"
 # Optional: issue number that gets a comment on every successful rollout.
 : "${REPORT_ISSUE:=}"
@@ -273,7 +273,7 @@ backup() {
 		got=$(tar -xOf "$partial" "$path" | sha256sum | cut -d' ' -f1)
 		if [ "$got" != "$sum" ]; then
 			is_volatile "$path" || die "backup: checksum mismatch for $path"
-			log "backup: $path changed while copying (volatile cache, tolerated)"
+			log "backup: $path changed while copying (volatile file, tolerated)"
 		fi
 	done <"$partial.sha256"
 	mv "$partial.sha256" "$sums"

@@ -263,6 +263,7 @@ var casefoldAllowlist = map[string]string{
 	"pkg/news/news.go:(*Store).upsert:s.data[repoID]#3":                                        "persist-failure rollback restores the snapshot under the key written by the #2 entry above",
 	"pkg/news/news.go:(*Generator).markActive:g.active[repoID]#1":                              "generation work deduplication uses registry List profile spelling",
 	"pkg/news/news.go:(*Generator).markActive:g.active[repoID]#2":                              "generation work reservation uses the same registry-canonical key",
+	"pkg/ratelimit/ratelimit.go:(*Limiter).prunedLocked:out[op][user]#1":                       "pruning copies keys that Reserve already canonicalised with key() (lowercased login or opaque provider subject)",
 	"pkg/match/engine.go:(*Engine).MatchesForIdea:cached[m.RepoID]#1":                          "match cache entries are generated from registry profiles, not caller spelling",
 	"pkg/match/engine.go:(*Engine).MatchesForIdea:cached[rp.RepoID]#1":                         "registry List supplies the same spelling used to build the match cache",
 	"pkg/match/engine.go:(*Engine).ScoreForRepo:m.RepoID == rp.RepoID#1":                       "cached matches and profile both carry registry spelling; hash also includes that spelling",

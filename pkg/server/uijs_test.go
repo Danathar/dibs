@@ -83,15 +83,20 @@ func TestUIParseResponseBehaviour(t *testing.T) {
 var r = {ok: ` + map[bool]string{true: "true", false: "false"}[tc.status < 400] + `, status: ` + itoa(tc.status) + `, text: function () { return Promise.resolve(` + string(bodyJSON) + `); }};
 parseResponse(r).then(
   function (v) { console.log(JSON.stringify({ok: true, v: JSON.stringify(v)})); },
-  function (e) { console.log(JSON.stringify({ok: false, v: e.message})); });
+  function (e) { console.log(JSON.stringify({ok: false, v: e.message, status: e.status})); });
 `
 			var got struct {
-				OK bool   `json:"ok"`
-				V  string `json:"v"`
+				OK     bool   `json:"ok"`
+				V      string `json:"v"`
+				Status int    `json:"status"`
 			}
 			out := runUIJS(t, script)
 			if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &got); err != nil {
 				t.Fatalf("bad node output %q: %v", out, err)
+			}
+			// The recorder tells a 429 from other failures by this status.
+			if tc.status >= 400 && got.Status != tc.status {
+				t.Errorf("error status = %d, want %d", got.Status, tc.status)
 			}
 			if got.OK != tc.wantOK || got.V != tc.want {
 				t.Errorf("got ok=%v %q, want ok=%v %q", got.OK, got.V, tc.wantOK, tc.want)
@@ -152,6 +157,69 @@ console.log(JSON.stringify([recordLevel(silent), Math.round(recordLevel(square) 
 		if got[i] != w {
 			t.Errorf("case %d = %v, want %v (all %v)", i, got[i], w, got)
 		}
+	}
+}
+
+// A recording the server refuses or fails to transcribe is offered for saving;
+// one it transcribes is not.
+func TestUIFailedRecordingCanBeSaved(t *testing.T) {
+	h := newTestServer(t, "/")
+	page := doJSON(t, h, "GET", "/", "", nil).Body.String()
+	// .pill sets display, which beats the hidden attribute without its own rule.
+	for _, want := range []string{`id="intake-save" hidden`, "#intake-save[hidden] { display: none; }"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("UI page missing %q", want)
+		}
+	}
+	fns := uiJSFunc(t, page, "audioFileInfo") + "\n" + uiJSFunc(t, page, "offerRecording") + "\n" + uiJSFunc(t, page, "finishRecording")
+	cases := []struct {
+		name         string
+		uploadFailed bool
+		refused      bool
+		blobs        string
+		wantSaved    string
+		wantStatus   string
+	}{
+		{"fallback refused", true, true, "['ab', 'cd']", "abcd", "limit reached Save the recording, then use Attach file to try again."},
+		{"finish fails", false, true, "['ab', 'cd']", "abcd", "limit reached Save the recording, then use Attach file to try again."},
+		{"nothing recorded", true, true, "[]", "", "limit reached"},
+		{"fallback accepted", true, false, "['ab', 'cd']", "", "added"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			script := fns + `
+var els = {}, saved = null;
+function $(id) { return els[id] = els[id] || { hidden: true, href: '' }; }
+URL.createObjectURL = function (b) { saved = b; return 'blob:x'; };
+function setIntakeStatus(m) { $('status').text = m; }
+function appendIntakeText() { setIntakeStatus('added'); }
+function answer() { return ` + map[bool]string{true: "Promise.reject(new Error('limit reached'))", false: "Promise.resolve({text: 'hi'})"}[tc.refused] + `; }
+var api = answer, apiForm = answer, fetch = function () { return Promise.resolve(); };
+var recordMime = 'audio/ogg;codecs=opus', recordSession = 's', recordBlobs = ` + tc.blobs + `;
+var recordUploadFailed = ` + map[bool]string{true: "true", false: "false"}[tc.uploadFailed] + `, recordUploadChain = Promise.resolve();
+finishRecording();
+setTimeout(async function () {
+  var a = $('intake-save');
+  console.log(JSON.stringify({saved: saved ? await saved.text() : '', shown: !a.hidden, name: a.download || '', status: $('status').text, kept: recordBlobs.length}));
+}, 20);
+`
+			var got struct {
+				Saved, Name, Status string
+				Shown               bool
+				Kept                int
+			}
+			out := runUIJS(t, script)
+			if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &got); err != nil {
+				t.Fatalf("bad node output %q: %v", out, err)
+			}
+			wantName := ""
+			if tc.wantSaved != "" {
+				wantName = "idea.ogg"
+			}
+			if got.Saved != tc.wantSaved || got.Shown != (tc.wantSaved != "") || got.Name != wantName || got.Status != tc.wantStatus || got.Kept != 0 {
+				t.Errorf("got %+v, want saved %q as %q with status %q", got, tc.wantSaved, wantName, tc.wantStatus)
+			}
+		})
 	}
 }
 

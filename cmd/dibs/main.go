@@ -27,6 +27,7 @@ import (
 	"github.com/hivecommons/dibs/pkg/match"
 	"github.com/hivecommons/dibs/pkg/news"
 	"github.com/hivecommons/dibs/pkg/notify"
+	"github.com/hivecommons/dibs/pkg/ratelimit"
 	"github.com/hivecommons/dibs/pkg/registry"
 	"github.com/hivecommons/dibs/pkg/server"
 	"github.com/hivecommons/dibs/pkg/settle"
@@ -219,6 +220,11 @@ func run(args []string, stdout, stderr io.Writer, serve func(*http.Server) error
 		return fmt.Errorf("opening notification store: %w", err)
 	}
 
+	limiter, err := ratelimit.New(dataDir, ratelimit.BudgetsFromEnv())
+	if err != nil {
+		return fmt.Errorf("opening rate limit store: %w", err)
+	}
+
 	// Match engine: LLM via hive's litellm gateway when DIBS_LLM_BASE_URL
 	// is set, deterministic keyword fallback otherwise — Dibs fully works
 	// without a gateway.
@@ -303,6 +309,7 @@ func run(args []string, stdout, stderr io.Writer, serve func(*http.Server) error
 			Settler:  settler,
 			Issues:   issueLookup,
 			Notify:   notifications,
+			Limiter:  limiter,
 		},
 		Version: gitHash,
 	})

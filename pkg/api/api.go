@@ -19,6 +19,7 @@ import (
 	"github.com/hivecommons/dibs/pkg/intake"
 	"github.com/hivecommons/dibs/pkg/match"
 	"github.com/hivecommons/dibs/pkg/notify"
+	"github.com/hivecommons/dibs/pkg/ratelimit"
 	"github.com/hivecommons/dibs/pkg/registry"
 	"github.com/hivecommons/dibs/pkg/store"
 )
@@ -53,6 +54,8 @@ type API struct {
 	Issues IssueLookup
 	// Notify is the in-app notification store (nil disables).
 	Notify Notifier
+	// Limiter meters intake work per ideator (nil disables).
+	Limiter RateLimiter
 
 	rematchMu   sync.Mutex
 	rematchJobs map[string]*adminRematchJob
@@ -69,13 +72,15 @@ func (a *API) Register(mux *http.ServeMux, basePath string) {
 	mux.HandleFunc("POST "+basePath+"/api/admin/ideas/{id}/rematch", a.handleAdminRematch)
 	mux.HandleFunc("GET "+basePath+"/api/admin/ideas/{id}/rematch", a.handleAdminRematchStatus)
 	mux.HandleFunc("GET "+basePath+"/api/intake/config", intake.HandleConfig)
-	mux.HandleFunc("POST "+basePath+"/api/intake", intake.HandleUpload)
-	mux.HandleFunc("POST "+basePath+"/api/intake/audio", intake.HandleChunkStart)
+	mux.HandleFunc("POST "+basePath+"/api/intake", a.limited(ratelimit.OpIntake, intake.HandleUpload))
+	// A chunked recording is charged once, when it starts: a session is
+	// transcribed at most once, and its chunks and finish spend nothing more.
+	mux.HandleFunc("POST "+basePath+"/api/intake/audio", a.limited(ratelimit.OpIntake, intake.HandleChunkStart))
 	mux.HandleFunc("PUT "+basePath+"/api/intake/audio/{id}/chunks/{n}", intake.HandleChunkPut)
 	mux.HandleFunc("POST "+basePath+"/api/intake/audio/{id}/finish", intake.HandleChunkFinish)
 	mux.HandleFunc("DELETE "+basePath+"/api/intake/audio/{id}", intake.HandleChunkAbort)
 	mux.HandleFunc("GET "+basePath+"/api/ideas", a.handleListIdeas)
-	mux.HandleFunc("POST "+basePath+"/api/ideas", a.handleCreateIdea)
+	mux.HandleFunc("POST "+basePath+"/api/ideas", a.limited(ratelimit.OpCreate, a.handleCreateIdea))
 	mux.HandleFunc("GET "+basePath+"/api/ideas/{id}", a.handleGetIdea)
 	mux.HandleFunc("PUT "+basePath+"/api/ideas/{id}", a.handleUpdateIdea)
 	mux.HandleFunc("DELETE "+basePath+"/api/ideas/{id}", a.handleDeleteIdea)
@@ -751,6 +756,14 @@ func (a *API) handleUpdateIdea(w http.ResponseWriter, r *http.Request) {
 	// (hivecommons/dibs#765). Store.Update stays for its other callers.
 	preReadStatus := idea.Status
 	updated, err := a.Store.Mutate(idea.ID, true, func(i *store.Idea) error {
+		// Only content edits are metered; visibility and status changes are
+		// not. Reserving here compares against the stored record, so a
+		// concurrent edit cannot make a content change look like a no-op.
+		if in.Title != i.Title || in.Body != i.Body {
+			if err := a.reserve(r, ratelimit.OpEdit); err != nil {
+				return err
+			}
+		}
 		// A settled idea's title and body are what the credit wall shows
 		// for the filed issue; they stay frozen (hivecommons/dibs#344),
 		// checked against the stored record so a concurrent settle cannot
@@ -798,6 +811,9 @@ func (a *API) handleUpdateIdea(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	})
+	if writeRateLimitError(w, r, err) {
+		return
+	}
 	if err != nil {
 		writeStoreError(w, r, err)
 		return

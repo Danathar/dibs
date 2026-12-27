@@ -21,6 +21,9 @@ is not yet known. If a recent merge is the obvious cause, go straight to
    - `auth hub check failed` lines carry in `err` why the Hive Hub could not
      verify a session or token: unreachable, an unexpected status, or an
      unreadable reply. The web API answers 502 `auth backend unavailable`.
+   - `rate limit store failed` lines carry in `err` why an attempt could not
+     be saved to `rate-limits.json`. The request was refused with 503. They
+     have a `method` and `route`, or `tool` for an MCP `submit_idea`.
    - `intake extraction worker failed` lines (`ext`, `err`, `timed_out`)
      record why a document upload was answered 400, so no 5xx is counted.
      `exit status 1` is usually an unreadable document; `exit status 2`,
@@ -39,8 +42,9 @@ is not yet known. If a recent merge is the obvious cause, go straight to
 | `DibsDown` firing (no successful scrape) | no pods running, pods crash-looping, or the metrics port/ServiceMonitor is broken | `kubectl -n dibs get pods -l app=dibs`; if pods are Ready, check the `dibs` Service `metrics` port and the ServiceMonitor target. |
 | `/readyz` 503, pod not Ready | data volume unavailable or read-only | Check the `dibs-data-rwx` PVC and mount (`kubectl -n dibs describe pod`, `kubectl -n dibs get pvc`). Do not delete the PVC. |
 | Write routes return 5xx while reads succeed, or the `readyz store ping failed` `err` reads `no space left on device` / `disk quota exceeded` | data volume full | Follow [section 8](#8-data-volume-full). |
+| Creating, uploading, refining or editing ideas returns 503 while reads succeed, with `rate limit store failed` in the logs | `rate-limits.json` cannot be written, so metered work is refused | Read the line's `err`. `no space left on device` or `disk quota exceeded`: follow [section 8](#8-data-volume-full). Otherwise check the ownership (65532:65532) and mode of `/data` and the mount. |
 | Errors began right after a rollout | bad release | Follow [release-rollback.md](release-rollback.md). |
-| Pod restarting | crash or OOM | `kubectl -n dibs describe pod` for last state; `kubectl -n dibs logs --previous`. |
+| Pod restarting | crash, OOM or a corrupt store file | `kubectl -n dibs describe pod` for last state; `kubectl -n dibs logs --previous`. If the log says `corrupt rate-limits.json`, follow [data-recovery.md](data-recovery.md#corrupt-rate-limitsjson). |
 | 4xx on authenticated routes only | auth or secret misconfiguration | Verify the deployed `dibs-secrets` Secret and `dibs-config` ConfigMap against `deploy/`. |
 | `kubectl drain` or an upgrade stuck on `Cannot evict pod as it would violate the pod's disruption budget` | a voluntary disruption of the single replica was attempted while it runs | Expected: the PodDisruptionBudget (`deploy/pdb.yaml`) is doing its job. Follow the drain procedure in [deploy/README.md](../deploy/README.md); do not delete the PDB to force it through. |
 
@@ -132,7 +136,9 @@ File Storage quota, makes store writes fail:
 - Mutating routes answer 500 `internal error` while reads keep working, so
   `DibsHigh5xxRatio` is usually the first alert. The `err` of the
   `api internal error` or `intake internal error` log line carries the
-  filesystem error.
+  filesystem error. Routes with a per-ideator rate limit (creating, uploading,
+  refining, editing) answer 503 instead, and the error is in the
+  `rate limit store failed` line.
 - `/readyz` can stay 200: its probe creates an empty file, which may still
   succeed when there is no room for data. When it does fail, the
   `readyz store ping failed` line's `err` reads `no space left on device`
