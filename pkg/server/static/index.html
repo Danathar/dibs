@@ -157,6 +157,7 @@ textarea.md { font-family: var(--font-mono); font-size: .88rem; min-height: 220p
   .intake-level i { display: none; }
   .intake-level .lvl-num { display: inline; }
 }
+#intake-save[hidden] { display: none; }
 .intake-status.err { color: var(--red); }
 .intake-status.warn { color: var(--amber); }
 .pill.recording { border-color: var(--amber); color: var(--amber); background: rgba(244,199,95,.08); }
@@ -1083,6 +1084,7 @@ details.how-details .how-body { padding: 16px 18px; }
       <button type="button" class="pill small" id="btn-intake-pause" hidden>Pause</button>
       <span class="intake-level" id="intake-level" hidden aria-hidden="true" title="Microphone level"><span class="lvl-label">Mic</span><i></i><i></i><i></i><i></i><i></i><span class="lvl-num" id="intake-level-num">0%</span></span>
       <span class="intake-status" id="intake-status" role="status" aria-live="polite"></span>
+      <a class="pill small" id="intake-save" hidden>Save recording</a>
     </div>
     <div class="intake-status" id="intake-note" hidden>Recording? Make sure everyone being recorded knows. Keep this screen open while you record.</div>
     <div class="meter-wrap">
@@ -2887,6 +2889,16 @@ hive-contribute connect https://hive.hivecommons.dev/hive/HIVE_ID</code>
       return sendChunk(idx, blob, 0);
     }).catch(function () { recordUploadFailed = true; });
   }
+  // offerRecording lets the user save a recording the server did not take: at
+  // the intake limit a retry can be an hour or more away. The link stays until
+  // another recording fails, so a refused new attempt does not remove it.
+  function offerRecording(blobs, info) {
+    var a = $('intake-save');
+    if (a.href) URL.revokeObjectURL(a.href);
+    a.href = URL.createObjectURL(new Blob(blobs, { type: info.type }));
+    a.download = 'idea.' + info.ext;
+    a.hidden = false;
+  }
   function finishRecording() {
     var info = audioFileInfo(recordMime || (recordBlobs[0] && recordBlobs[0].type));
     var session = recordSession;
@@ -2905,7 +2917,9 @@ hive-contribute connect https://hive.hivecommons.dev/hive/HIVE_ID</code>
     }).then(function (res) {
       appendIntakeText(res.text || '', !!res.truncated);
     }).catch(function (e) {
-      setIntakeStatus(e.message, 'err');
+      if (!recordBlobs.length) { setIntakeStatus(e.message, 'err'); return; }
+      offerRecording(recordBlobs, info);
+      setIntakeStatus(e.message + ' Save the recording, then use Attach file to try again.', 'err');
     }).finally(function () {
       $('btn-intake-file').disabled = false;
       $('btn-intake-record').disabled = false;

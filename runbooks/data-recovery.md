@@ -31,9 +31,10 @@ tar -tvf dibs-data-$TS.tar | awk '{print $3":"$4}' | sort -u   # 65532:65532
 mkdir v && tar -C v -xf dibs-data-$TS.tar && (cd v && find . -type f -exec shasum -a 256 {} + | sort -k2) | diff dibs-data-$TS.sha256 -
 ```
 
-Every file must match. `repo-news.json` is a derived cache the running pod
-rewrites often, so it alone may differ between the two passes; rerun if
-anything else differs. Writes are atomic (temp file then rename), so a copy
+Every file must match, except two that the running pod rewrites often and
+that may differ between the two passes: `repo-news.json`, a derived cache, and
+`rate-limits.json`, the per-ideator rate-limit counters. Rerun if anything
+else differs. Writes are atomic (temp file then rename), so a copy
 taken while the pod is running is consistent per file. Keep copies outside
 the cluster, access-controlled (they contain private ideas), and never attach
 them to GitHub.
