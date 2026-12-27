@@ -1,7 +1,9 @@
 # Trust and abuse controls for idea intake
 
-Status: proposed design, not implemented. Tracks [issue #264](https://github.com/hivecommons/dibs/issues/264).
-Implementation should follow in separate issues; this note does not change API behavior.
+Status: partly implemented. Tracks [issue #264](https://github.com/hivecommons/dibs/issues/264).
+The [per-ideator rate limits](#per-ideator-rate-limits) are enforced
+([issue #789](https://github.com/hivecommons/dibs/issues/789)). Moderation states and
+the quality signal are still proposals and should follow in separate issues.
 
 ## Goals and boundaries
 
@@ -60,14 +62,24 @@ restores eligibility, not visibility, and does not replay old notifications.
 
 ## Per-ideator rate limits
 
-Proposed configurable starting defaults (tune from rejection counts and queue age):
+Implemented in `pkg/ratelimit`. Starting defaults, each overridable by the
+`DIBS_RATE_*` variables in the [README](../README.md#configuration) (tune from
+`dibs_rate_limited_total` and queue age):
 
 | Operation | Rolling limits per authenticated ideator |
 | --- | --- |
-| Create idea, public or private combined | 5 attempts / hour and 20 / 24 hours |
-| Upload extraction or transcription (`POST /api/intake`) | 10 attempts / hour and 30 / 24 hours |
+| Create idea, public or private combined (`POST /api/ideas`, MCP `submit_idea`) | 5 attempts / hour and 20 / 24 hours |
+| Upload extraction or transcription (`POST /api/intake`; `POST /api/intake/audio`, once per recording) | 10 attempts / hour and 30 / 24 hours |
 | Refinement (`POST /api/refine`) | 10 attempts / hour and 30 / 24 hours |
-| Author content edits / resubmissions, across ideas | 20 attempts / hour and 60 / 24 hours |
+| Author content edits / resubmissions, across ideas (`PUT /api/ideas/{id}` that changes title or body) | 20 attempts / hour and 60 / 24 hours |
+
+A chunked recording is charged when it starts; its chunks and finish are free.
+If the chunked upload breaks and the browser falls back to one request, that
+upload is a new attempt. An update that leaves title and body alone (visibility
+or status), or that is too malformed to compare, is not a content edit and
+spends nothing. A refused `submit_idea` call answers HTTP 429 itself, because
+clients such as `dibs ingest` see only the status; inside a JSON-RPC batch it
+is a tool error, so calls in the batch that succeeded are still reported.
 
 Key counters by the server-verified canonical author identity (GitHub login
 normalization or provider-qualified subject), never client-supplied author,

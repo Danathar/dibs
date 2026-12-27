@@ -28,9 +28,10 @@ the project is headed next.
 ## Near term
 
 1. **Trust and abuse controls:** improve spam resistance for public idea intake,
-   including clearer moderation states and rate/quality signals for idea contributors.
-   See the [proposed idea-intake trust design](docs/idea-intake-trust.md);
-   implementation follows in separate issues.
+   including clearer moderation states and quality signals for idea contributors.
+   Per-ideator rate limits have shipped; moderation states and the quality signal
+   from the [idea-intake trust design](docs/idea-intake-trust.md) follow in
+   separate issues.
 2. **Forge and repo coverage:** define what it takes to support issue hosts other than GitHub
    targets while growing the repository registry beyond hive-managed projects.
 3. **Credit-wall integrations:** the [consumer API reference](docs/credit-wall-api.md)

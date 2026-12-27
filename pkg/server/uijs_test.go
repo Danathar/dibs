@@ -82,15 +82,20 @@ func TestUIParseResponseBehaviour(t *testing.T) {
 var r = {ok: ` + map[bool]string{true: "true", false: "false"}[tc.status < 400] + `, status: ` + itoa(tc.status) + `, text: function () { return Promise.resolve(` + string(bodyJSON) + `); }};
 parseResponse(r).then(
   function (v) { console.log(JSON.stringify({ok: true, v: JSON.stringify(v)})); },
-  function (e) { console.log(JSON.stringify({ok: false, v: e.message})); });
+  function (e) { console.log(JSON.stringify({ok: false, v: e.message, status: e.status})); });
 `
 			var got struct {
-				OK bool   `json:"ok"`
-				V  string `json:"v"`
+				OK     bool   `json:"ok"`
+				V      string `json:"v"`
+				Status int    `json:"status"`
 			}
 			out := runUIJS(t, script)
 			if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &got); err != nil {
 				t.Fatalf("bad node output %q: %v", out, err)
+			}
+			// The recorder tells a 429 from other failures by this status.
+			if tc.status >= 400 && got.Status != tc.status {
+				t.Errorf("error status = %d, want %d", got.Status, tc.status)
 			}
 			if got.OK != tc.wantOK || got.V != tc.want {
 				t.Errorf("got ok=%v %q, want ok=%v %q", got.OK, got.V, tc.wantOK, tc.want)

@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/hivecommons/dibs/pkg/notify"
+	"github.com/hivecommons/dibs/pkg/ratelimit"
 	"github.com/hivecommons/dibs/pkg/registry"
 	"github.com/hivecommons/dibs/pkg/settle"
 	"github.com/hivecommons/dibs/pkg/store"
@@ -22,7 +23,7 @@ import (
 
 // registerSettlement mounts the refine/launch/confirm routes.
 func (a *API) registerSettlement(mux *http.ServeMux, basePath string) {
-	mux.HandleFunc("POST "+basePath+"/api/refine", a.handleRefine)
+	mux.HandleFunc("POST "+basePath+"/api/refine", a.limited(ratelimit.OpRefine, a.handleRefine))
 	mux.HandleFunc("POST "+basePath+"/api/ideas/{id}/launch", a.handleLaunch)
 	mux.HandleFunc("POST "+basePath+"/api/ideas/{id}/confirm-issue", a.handleConfirmIssue)
 }

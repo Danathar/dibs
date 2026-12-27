@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/hivecommons/dibs/pkg/match"
+	"github.com/hivecommons/dibs/pkg/ratelimit"
 )
 
 // MetricsHandler serves the cumulative, bounded counters in Prometheus text
@@ -17,6 +18,7 @@ func MetricsHandler() http.Handler {
 		reqStats.writeProm(w)
 		jobStats.writeProm(w)
 		match.WritePrometheus(w)
+		ratelimit.WritePrometheus(w)
 	})
 	return mux
 }

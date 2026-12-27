@@ -9,6 +9,7 @@ import (
 	"github.com/hivecommons/dibs/pkg/match"
 	"github.com/hivecommons/dibs/pkg/news"
 	"github.com/hivecommons/dibs/pkg/notify"
+	"github.com/hivecommons/dibs/pkg/ratelimit"
 	"github.com/hivecommons/dibs/pkg/registry"
 	"github.com/hivecommons/dibs/pkg/settle"
 	"github.com/hivecommons/dibs/pkg/store"
@@ -89,6 +90,12 @@ type Notifier interface {
 	MarkRead(user string, ids []string, all bool) error
 }
 
+// RateLimiter charges one attempt to an ideator's budget before the work
+// starts (see ratelimit.Limiter.Reserve). A nil RateLimiter disables limits.
+type RateLimiter interface {
+	Reserve(op ratelimit.Op, user string) error
+}
+
 // NewFromConfig builds an API from the concrete, possibly-nil dependency
 // pointers callers wire up (mirrors server.Config). It exists because a nil
 // *T assigned directly into an interface field produces a non-nil interface
@@ -131,6 +138,9 @@ func NewFromDeps(d deps.Deps) *API {
 	a := NewFromConfig(st, reg, d.History, d.News, d.Engine, d.Settler, d.Notify)
 	if d.Issues != nil {
 		a.Issues = d.Issues
+	}
+	if d.Limiter != nil {
+		a.Limiter = d.Limiter
 	}
 	return a
 }
