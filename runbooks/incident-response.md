@@ -18,6 +18,9 @@ is not yet known. If a recent merge is the obvious cause, go straight to
      flushed periodically and show which route groups are failing or slow.
    - `api internal error` and `intake internal error` lines carry the cause of
      a 500 in `err`, with the `method` and `route` that failed.
+   - `auth hub check failed` lines carry in `err` why the Hive Hub could not
+     verify a session or token: unreachable, an unexpected status, or an
+     unreadable reply. The web API answers 502 `auth backend unavailable`.
    - `intake extraction worker failed` lines (`ext`, `err`, `timed_out`)
      record why a document upload was answered 400, so no 5xx is counted.
      `exit status 1` is usually an unreadable document; `exit status 2`,
@@ -38,7 +41,7 @@ is not yet known. If a recent merge is the obvious cause, go straight to
 | Write routes return 5xx while reads succeed, or the `readyz store ping failed` `err` reads `no space left on device` / `disk quota exceeded` | data volume full | Follow [section 8](#8-data-volume-full). |
 | Errors began right after a rollout | bad release | Follow [release-rollback.md](release-rollback.md). |
 | Pod restarting | crash or OOM | `kubectl -n dibs describe pod` for last state; `kubectl -n dibs logs --previous`. |
-| 4xx on authenticated routes only | auth or secret misconfiguration | Verify the `dibs` secret and configmap in `deploy/` match what is deployed. |
+| 4xx on authenticated routes only | auth or secret misconfiguration | Verify the deployed `dibs-secrets` Secret and `dibs-config` ConfigMap against `deploy/`. |
 | `kubectl drain` or an upgrade stuck on `Cannot evict pod as it would violate the pod's disruption budget` | a voluntary disruption of the single replica was attempted while it runs | Expected: the PodDisruptionBudget (`deploy/pdb.yaml`) is doing its job. Follow the drain procedure in [deploy/README.md](../deploy/README.md); do not delete the PDB to force it through. |
 
 ## 3. Communicate
@@ -80,7 +83,7 @@ affect `/readyz`, so the service can look healthy while they fail.
 3. Check counters: `dibs_background_job_runs_total{job="<job>",result="error"}`
    and `time() - dibs_background_job_last_success_timestamp_seconds{job="<job>"}`.
 4. Typical causes are an upstream (hub, GitHub, LLM) outage or an expired
-   credential in the `dibs` secret. If an upstream is down, wait for recovery
+   credential in the `dibs-secrets` Secret. If an upstream is down, wait for recovery
    and confirm the staleness gauge resets; otherwise fix the credential and
    restart with `kubectl -n dibs rollout restart deploy/dibs`.
 5. If errors began right after a rollout, follow [release-rollback.md](release-rollback.md).
@@ -96,7 +99,7 @@ quality degrades.
    against the total for the same `op`, or in logs:
    `kubectl -n dibs logs deploy/dibs --since=1h | grep '"metrics match_llm"'`.
 3. Typical causes are a gateway outage or rate limiting, or an expired or wrong
-   `DIBS_LLM_API_KEY`, `DIBS_LLM_BASE_URL` or `DIBS_LLM_MODEL` in the `dibs` secret.
+   `DIBS_LLM_API_KEY`, `DIBS_LLM_BASE_URL` or `DIBS_LLM_MODEL` in the `dibs-secrets` Secret.
 4. If the upstream is down, wait for recovery and confirm the ratio drops. If a
    credential or model name is wrong, fix the secret and restart with
    `kubectl -n dibs rollout restart deploy/dibs`.
