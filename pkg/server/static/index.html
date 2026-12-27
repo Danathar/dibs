@@ -127,6 +127,8 @@ p.page-sub { color: var(--muted); margin-bottom: 20px; }
 .chip.issue_launched { color: var(--amber); border-color: var(--amber); }
 .chip.private { color: var(--amber); }
 .chip.public { color: var(--green); }
+.chip.moderation { color: var(--amber); border-color: var(--amber); }
+.chip.rejected { color: var(--red); border-color: var(--red); }
 .chip.on { color: var(--green); border-color: var(--green); }
 .chip.off { color: var(--muted); }
 /* ── badges ── */
@@ -1129,7 +1131,7 @@ details.how-details .how-body { padding: 16px 18px; }
     <label id="vis-label">Visibility</label>
     <div class="vis-toggle" id="f-vis" role="radiogroup" aria-labelledby="vis-label">
       <label class="opt selected"><input type="radio" name="vis" value="public" checked><b>Public listing</b>
-        <small>Visible to signed-in users. Matchable by any opted-in repo.</small></label>
+        <small>Once an admin approves it: visible to signed-in users, matchable by any opted-in repo.</small></label>
       <label class="opt"><input type="radio" name="vis" value="private"><b>Private until offered</b>
         <small>Visible only to you until you offer it.</small></label>
     </div>
@@ -2283,6 +2285,17 @@ hive-contribute connect https://hive.hivecommons.dev/hive/HIVE_ID</code>
 
   /* ── my ideas ── */
   var statusLabels = { issue_launched: 'issue launched' };
+  var moderationLabels = { pending: 'awaiting review', flagged: 'flagged', rejected: 'rejected' };
+  // moderationReason: the latest review reason for a flagged/rejected idea,
+  // shown to its author so a rejection is actionable.
+  function moderationReason(idea) {
+    if (idea.moderationState !== 'flagged' && idea.moderationState !== 'rejected') return '';
+    var rs = idea.reviews || [];
+    for (var i = rs.length - 1; i >= 0; i--) {
+      if (rs[i].to === idea.moderationState && rs[i].reason) return rs[i].reason;
+    }
+    return '';
+  }
   // externalTarget: the idea is aimed at a non-hive repo — launchable
   // straight from "offered" (no repo owner on our side to accept).
   function externalTarget(idea) {
@@ -2297,16 +2310,24 @@ hive-contribute connect https://hive.hivecommons.dev/hive/HIVE_ID</code>
     return updated > seen;
   }
   function ideaCard(idea, mine) {
-    var matchable = idea.status === 'draft' || idea.status === 'offered' || idea.status === 'declined';
+    // Matching is closed until moderation approves: a suppressed idea's
+    // card keeps Edit/Delete (the revise and retreat paths) but not the
+    // "Find repos" button, which would only 400.
+    var matchable = (idea.status === 'draft' || idea.status === 'offered' || idea.status === 'declined') &&
+      (!idea.moderationState || idea.moderationState === 'approved');
     var extTarget = externalTarget(idea);
     var launchable = idea.status === 'accepted' || idea.status === 'issue_launched' || extTarget;
     var newSuggestions = mine && hasNewSuggestions(idea);
     var d = document.createElement('div'); d.className = 'card' + (newSuggestions ? ' has-new-suggestions' : '');
+    var modLabel = mine ? (moderationLabels[idea.moderationState] || '') : '';
+    var modReason = mine ? moderationReason(idea) : '';
     d.innerHTML =
       '<div class="row">' + symChip(idea.symbol) + '<h4>' + esc(idea.title) + '</h4>' +
       '<span class="chip ' + esc(idea.status) + '">' + esc(statusLabels[idea.status] || idea.status) + '</span>' +
       (mine ? '<span class="chip ' + esc(idea.visibility) + '">' + (idea.visibility === 'private' ? 'private' : 'public') + '</span>' : '') +
+      (modLabel ? '<span class="chip moderation ' + esc(idea.moderationState) + '">' + esc(modLabel) + '</span>' : '') +
       '</div>' +
+      (modReason ? '<div class="meta">Moderation: ' + esc(modReason) + '</div>' : '') +
       (newSuggestions ? '<div class="new-suggestions">new suggestions</div>' : '') +
       (idea.tldr ? '<div class="body-preview" style="font-style:italic">' + esc(idea.tldr) + '</div>' : '') +
       '<div class="body-preview">' + esc(idea.body.length > 280 ? idea.body.slice(0, 280) + '…' : idea.body) + '</div>' +
@@ -3126,7 +3147,10 @@ hive-contribute connect https://hive.hivecommons.dev/hive/HIVE_ID</code>
     if ($('embellish-actions').hidden) runRefine();
   });
 
-  /* ── step ③ Match: save the idea, then fetch matches immediately ── */
+  /* ── step ③ Match: save the idea, then fetch matches immediately.
+     A moderation-suppressed idea (pending, flagged, rejected) can't be
+     matched, offered, or launched yet — say that instead of firing the
+     requests that would 400. ── */
   function goWizMatch() {
     setWizStep(3);
     $('wiz-saved-note').textContent = '';
@@ -3135,12 +3159,39 @@ hive-contribute connect https://hive.hivecommons.dev/hive/HIVE_ID</code>
       ? '<div class="empty">Preparing selected repo…</div>'
       : '<div class="empty">Scoring repos…</div>';
     saveIdea().then(function (idea) {
+      if (idea.moderationState && idea.moderationState !== 'approved') {
+        renderWizPending(idea);
+        return;
+      }
+      $('wiz-external').hidden = false;
       $('wiz-saved-note').innerHTML = 'Saved ' + symChip(idea.symbol) + '<b>' + esc(idea.title) +
         '</b>. Offer it to a hive repo, or open a prefilled issue for a CNCF project.';
       return api('GET', 'ideas/' + idea.id + '/matches').then(function (res) {
         renderWizMatches(idea, res.matches || [], listingTargetRepo, res.cncf || []);
       });
     }).catch(function (e) { showErr(e.message); setWizStep(1); });
+  }
+  // renderWizPending: step ③ for an idea not yet cleared by moderation.
+  // Every action this step normally offers (matches, hive offers, external
+  // offers) is closed until an admin approves, so the wizard states the
+  // review status and how to get out of it instead of erroring per action.
+  function renderWizPending(idea) {
+    $('wiz-external').hidden = true;
+    var label = moderationLabels[idea.moderationState] || idea.moderationState;
+    $('wiz-saved-note').innerHTML = 'Saved ' + symChip(idea.symbol) + '<b>' + esc(idea.title) +
+      '</b> <span class="chip moderation ' + esc(idea.moderationState) + '">' + esc(label) + '</span>';
+    var reason = moderationReason(idea);
+    var msg = idea.moderationState === 'rejected'
+      ? 'A reviewer rejected this idea' + (reason ? ': ' + reason : '.') +
+        ' Go back and revise it to request a new review, or delete it from My ideas.'
+      : 'Awaiting admin review: only you and admins can see it for now. Matching, offers and ' +
+        'issue filing unlock once it is approved; editing it returns it to review.';
+    var el = $('wiz-matches');
+    el.innerHTML = '';
+    var d = document.createElement('div');
+    d.className = 'empty';
+    d.textContent = msg;
+    el.appendChild(d);
   }
   function renderWizMatches(idea, matches, targetRepo, cncf) {
     var el = $('wiz-matches');
@@ -3272,6 +3323,11 @@ hive-contribute connect https://hive.hivecommons.dev/hive/HIVE_ID</code>
 
   /* ── idea detail / status view: what happened, what's next ── */
   function nextStepHint(idea) {
+    // Suppressed ideas say so first: the lifecycle hints below promise
+    // offers and matching, which stay closed until moderation approves.
+    if (idea.moderationState === 'rejected') return 'Rejected by moderation. Revise it to request a new review.';
+    if (idea.moderationState === 'flagged') return 'Flagged by moderation and under review.';
+    if (idea.moderationState === 'pending') return 'Awaiting admin review. Matching and offers unlock once it is approved.';
     switch (idea.status) {
       case 'draft': return 'Draft. Offer it to repos to enter matching.';
       case 'offered': return externalTarget(idea)

@@ -74,10 +74,15 @@ func decodeBody[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 	return v
 }
 
+// mustCreate seeds an APPROVED idea: these fixtures model ideas that are
+// already live on the exchange, so every downstream flow (listing, offer,
+// accept, settle) is open to them. Moderation-gated flows have their own
+// fixtures in moderation_test.go.
 func mustCreate(t *testing.T, a *API, author, title, visibility, status string) *store.Idea {
 	t.Helper()
 	idea := &store.Idea{Author: author, AuthorDisplay: author, Title: title,
-		Body: "body of " + title, Visibility: visibility, Status: status}
+		Body: "body of " + title, Visibility: visibility, Status: status,
+		ModerationState: store.ModerationApproved}
 	if err := a.Store.Create(idea); err != nil {
 		t.Fatalf("Create(%s): %v", title, err)
 	}
@@ -575,7 +580,18 @@ func TestUpdateIdea(t *testing.T) {
 		t.Fatalf("updated idea = %+v", got)
 	}
 
-	// Write access is author-only even on public ideas: 403, not 404.
+	// The content edit returned the idea to pending review, so it is hidden
+	// from non-authors: 404.
+	rec = do(t, mux, ident("bob"), "PUT", "/api/ideas/"+idea.ID,
+		`{"title":"Hijack","body":"b","visibility":"public"}`)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("non-author update on pending: %d, want 404", rec.Code)
+	}
+	if _, err := a.Store.Moderate(idea.ID, store.ModerationApproved, "root", "", got.ContentRev); err != nil {
+		t.Fatalf("re-approve: %v", err)
+	}
+
+	// Write access is author-only even on approved public ideas: 403, not 404.
 	rec = do(t, mux, ident("bob"), "PUT", "/api/ideas/"+idea.ID,
 		`{"title":"Hijack","body":"b","visibility":"public"}`)
 	if rec.Code != http.StatusForbidden {
