@@ -1,6 +1,8 @@
 package ratelimit
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -146,7 +148,11 @@ func TestReservePrunesExpiredAttempts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := string(raw), `{"create":{"bob":["2026-12-02T12:00:00Z"]}}`; got != want {
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, raw); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := compact.String(), `{"create":{"bob":["2026-12-02T12:00:00Z"]}}`; got != want {
 		t.Fatalf("state = %s, want %s", got, want)
 	}
 }
@@ -250,6 +256,23 @@ func TestRejectionForLimitedRoundsUp(t *testing.T) {
 	for _, err := range []error{nil, errors.New("other")} {
 		if rej := RejectionFor(err); rej != nil {
 			t.Errorf("RejectionFor(%v) = %+v, want nil", err, rej)
+		}
+	}
+}
+
+// An operation missing from one of these would be unlimited, unnamed in its
+// refusal or absent from the metric.
+func TestEveryOpHasBudgetNounAndMetric(t *testing.T) {
+	budgets := DefaultBudgets()
+	if len(budgets) != len(ops) || len(opNouns) != len(ops) {
+		t.Errorf("%d ops, %d budgets, %d nouns, want equal counts", len(ops), len(budgets), len(opNouns))
+	}
+	for _, op := range ops {
+		if b := budgets[op]; b.PerHour <= 0 || b.PerDay <= 0 {
+			t.Errorf("%s has no default budget: %+v", op, b)
+		}
+		if opNouns[op] == "" {
+			t.Errorf("%s has no noun", op)
 		}
 	}
 }

@@ -270,9 +270,5 @@ func (l *Limiter) prunedLocked(now time.Time) attempts {
 }
 
 func (l *Limiter) persist(state attempts) error {
-	raw, err := json.Marshal(state)
-	if err != nil {
-		return err
-	}
-	return fsutil.AtomicWriteFile(l.path, raw)
+	return fsutil.AtomicWriteJSON(l.path, state)
 }
