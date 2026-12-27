@@ -90,8 +90,9 @@ Implemented in `pkg/ratelimit`. Starting defaults, each overridable by the
 A chunked recording is charged when it starts; its chunks and finish are free.
 If the chunked upload breaks and the browser falls back to one request, that
 upload is a new attempt. An update that leaves title and body alone (visibility
-or status), or that is too malformed to compare, is not a content edit and
-spends nothing. A refused `submit_idea` call answers HTTP 429 itself, because
+or status), or whose JSON cannot be read, is not a content edit and spends
+nothing. `PUT` replaces the whole idea, so a request that omits `title` or
+`body` counts as changing it: it is charged, then rejected. A refused `submit_idea` call answers HTTP 429 itself, because
 clients such as `dibs ingest` see only the status; inside a JSON-RPC batch it
 is a tool error, so calls in the batch that succeeded are still reported.
 
