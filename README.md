@@ -202,6 +202,12 @@ Available tools:
 | `get_idea(id)` | Optional for approved public ideas; otherwise required. Ideas not yet approved: author or admin only. Private ideas: author, or owner of a repo holding a pending or accepted offer | Shows detail, moderation state, matches, offers, and settlement state |
 | `list_repos()` | Not required | Lists registered repo venues |
 
+`submit_idea` shares your new-idea budget with the web form and the API: 5 an
+hour and 20 a day by default (`DIBS_RATE_CREATE_*`). Over it, a single call is
+answered with HTTP 429 and `Retry-After` instead of a tool result. In a JSON-RPC
+batch, the refused call returns a tool error and the other calls keep their
+results, so a client should handle both.
+
 ### Token
 
 Use `Authorization: Bearer <token>`. Dibs first asks the Hive Hub
@@ -532,8 +538,9 @@ read, idea or not, and each run re-reads two hours behind it, because Flow
 updates a row in place when it finishes formatting. Archived dictations and
 the audio/screenshot columns are never read. Run it where Wispr Flow runs
 (your Mac or PC), from cron or launchd as for Plaud with `wisprflow` in place
-of `plaud`; on macOS the process reading `flow.sqlite` may need Full Disk
-Access. The table schema is community-documented and may change with a Wispr
+of `plaud`. Dibs' own budget of 5 new ideas an hour and 20 a day by default
+applies here too, so a larger backlog drains over several runs. On macOS the
+process reading `flow.sqlite` may need Full Disk Access. The table schema is community-documented and may change with a Wispr
 Flow release; the export-folder path is the fallback.
 
 ## Operations and further reading
@@ -541,7 +548,7 @@ Flow release; the export-folder path is the fallback.
 - [MCP Registry publishing](docs/mcp-registry.md): listing manifest and operator steps for DNS authentication, publication, and verification.
 - [Runbooks](runbooks/): [incident response](runbooks/incident-response.md), [release rollback](runbooks/release-rollback.md), [data recovery](runbooks/data-recovery.md), [SLOs](runbooks/slo.md), and a [postmortem template](runbooks/postmortem-template.md).
 - [CONTRIBUTING.md](CONTRIBUTING.md): DCO sign-off, CI requirements, and code conventions.
-- [Idea intake trust and abuse controls](docs/idea-intake-trust.md): a proposed design, not yet implemented.
+- [Idea intake trust and abuse controls](docs/idea-intake-trust.md): moderation states and per-ideator rate limits are implemented; the quality hint is still a proposal.
 
 ## Development
 
