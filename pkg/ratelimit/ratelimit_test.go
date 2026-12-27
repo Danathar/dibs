@@ -241,8 +241,10 @@ func TestRejectionForLimitedRoundsUp(t *testing.T) {
 	}{
 		{time.Nanosecond, "1", "Try again in 1 minute."},
 		{90*time.Second + time.Millisecond, "91", "Try again in 2 minutes."},
-		{time.Hour, "3600", "Try again in 60 minutes."},
-		{22*time.Hour + time.Second, "79201", "Try again in 23 hours."},
+		{time.Hour, "3600", "Try again in 1 hour."},
+		{time.Hour + time.Nanosecond, "3601", "Try again in 1 hour 1 minute."},
+		{22*time.Hour + time.Second, "79201", "Try again in 22 hours 1 minute."},
+		{24 * time.Hour, "86400", "Try again in 24 hours."},
 	} {
 		rec := httptest.NewRecorder()
 		RejectionFor(&LimitedError{Op: OpCreate, RetryAfter: tc.wait}).Write(rec)

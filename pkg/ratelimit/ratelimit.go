@@ -152,11 +152,20 @@ func ceilDiv(d, unit time.Duration) int {
 	return max(1, int((d+unit-1)/unit))
 }
 
+// humanize renders d rounded up to the minute, such as "1 hour 1 minute".
 func humanize(d time.Duration) string {
-	n, unit := ceilDiv(d, time.Minute), "minute"
-	if n > 60 {
-		n, unit = ceilDiv(d, time.Hour), "hour"
+	total := ceilDiv(d, time.Minute)
+	hours, minutes := total/60, total%60
+	switch {
+	case hours == 0:
+		return plural(minutes, "minute")
+	case minutes == 0:
+		return plural(hours, "hour")
 	}
+	return plural(hours, "hour") + " " + plural(minutes, "minute")
+}
+
+func plural(n int, unit string) string {
 	if n != 1 {
 		unit += "s"
 	}

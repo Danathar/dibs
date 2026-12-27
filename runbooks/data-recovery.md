@@ -57,6 +57,7 @@ writable only for the restore), with writers stopped as in [Restore](#restore).
 |---|---|
 | `/readyz` 503, volume missing or read-only | Not a data loss yet. Fix the mount first ([incident-response.md](incident-response.md)). |
 | One idea or the index is corrupt or wrong | Restore only those files (below). |
+| Pod crash-loops and its log has `opening rate limit store: ratelimit: corrupt rate-limits.json` | Delete that file ([below](#corrupt-rate-limitsjson)); no restore needed. |
 | Many files missing or bad data written by a release | Roll back first ([release-rollback.md](release-rollback.md)), then restore. |
 
 ## Restore
@@ -79,6 +80,31 @@ writable only for the restore), with writers stopped as in [Restore](#restore).
 
 Leave automatic rollouts paused until the checks below pass; the last one
 resumes them.
+
+### Corrupt rate-limits.json
+
+Dibs refuses to start when it cannot parse `rate-limits.json`. The file holds
+only the attempts of the last 24 hours, so it is safe to delete: Dibs starts
+without it and creates it again on the next metered request. The only effect
+is that everyone starts with a full budget.
+
+1. Stop the pod as in step 1 of [Restore](#restore), so a pod that is still
+   running cannot write the file again.
+2. Delete the file from a one-off pod running as the Dibs uid:
+
+   ```sh
+   kubectl -n dibs run dibs-rm-limits --rm -i --restart=Never --image=busybox:1.36 \
+     --overrides='{"spec":{"automountServiceAccountToken":false,
+       "securityContext":{"runAsNonRoot":true,"runAsUser":65532,"runAsGroup":65532,"seccompProfile":{"type":"RuntimeDefault"}},
+       "containers":[{"name":"dibs-rm-limits","image":"busybox:1.36",
+         "securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}},
+         "command":["rm","-v","/data/rate-limits.json"],
+         "volumeMounts":[{"name":"data","mountPath":"/data"}]}],
+       "volumes":[{"name":"data","persistentVolumeClaim":{"claimName":"dibs-data-rwx"}}]}}'
+   ```
+
+3. Restart as in step 4 of [Restore](#restore), then go through
+   [Verify](#verify), which also resumes automatic rollouts.
 
 ## Verify
 
