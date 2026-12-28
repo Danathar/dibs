@@ -243,6 +243,39 @@ func runModerationRace(t *testing.T, c moderationRaceCase, onWrite int) {
 	}
 }
 
+// TestContentEditRacingRejectionReturnsToReview: unlike the no-op edit in
+// moderationRaceCases, an edit that changes the content sends the rejected
+// idea back to review as a new revision. It must not restore the approval the
+// handler read before the rejection.
+func TestContentEditRacingRejectionReturnsToReview(t *testing.T) {
+	a, mux := newAPIFixture(t)
+	idea := mustCreate(t, a, "bob", "Raced", store.VisibilityPublic, store.StatusDraft)
+	real := a.Store
+	var rejected *store.Idea
+	a.Store = &raceStore{IdeaStore: real, onWrite: 1, race: func() { rejected = rejectIdea(t, real, idea.ID) }}
+
+	rec := do(t, mux, ident("bob"), "PUT", "/api/ideas/"+idea.ID, `{"title":"Raced, revised","body":"new body","visibility":"public"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s, want 200", rec.Code, rec.Body.String())
+	}
+	if rejected == nil {
+		t.Fatal("the rejection never ran")
+	}
+	got, err := real.Get(idea.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.Title != "Raced, revised" || got.Body != "new body" {
+		t.Errorf("edit was not stored: title=%q body=%q", got.Title, got.Body)
+	}
+	if got.ModerationState != store.ModerationPending || got.ContentRev != rejected.ContentRev+1 {
+		t.Errorf("moderation=%s rev=%d, want pending rev %d", got.ModerationState, got.ContentRev, rejected.ContentRev+1)
+	}
+	if !reflect.DeepEqual(got.Reviews, rejected.Reviews) {
+		t.Errorf("review history changed:\n got %+v\nwant %+v", got.Reviews, rejected.Reviews)
+	}
+}
+
 // rejectIdea takes an approved idea to rejected the way an admin does
 // (approved → flagged → rejected) and returns the stored result.
 func rejectIdea(t *testing.T, st IdeaStore, id string) *store.Idea {

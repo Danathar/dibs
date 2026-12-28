@@ -211,8 +211,8 @@ acceptance nor launch alone qualifies an idea for the public wall. Offer,
 launch, and confirm-issue all return 400 while the idea's `moderationState`
 is not `approved`. The state is checked again when the write commits, so an idea
 that is flagged, rejected, or sent back to review by an edit while a request is
-in flight does not move; a repo owner's in-flight accept or decline then returns
-404.
+in flight does not move; a repo owner's in-flight accept, decline, or pass then
+returns 404.
 
 ## Settlement writes
 
@@ -251,6 +251,9 @@ open the issue server-side and settle immediately. Consumers must inspect the
 returned result/status rather than assume every accept is already settled.
 A legacy issue-opening failure returns 200 with `result: "accepted"` and a
 `warning` string, leaving the author able to use the normal settlement flow.
+A 404 in this mode does not prove that no issue was filed: if the idea loses its
+approval while GitHub is opening the issue, the issue stays open and the server
+log records its URL.
 
 ### `POST /api/ideas/{id}/launch`
 
