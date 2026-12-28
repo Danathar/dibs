@@ -87,7 +87,9 @@ func TestUpdateIdeaKeepsConcurrentAccept(t *testing.T) {
 	idea := mustCreate(t, a, "alice", "Racing", store.VisibilityPublic, store.StatusOffered)
 	real := a.Store
 	a.Store = &mutateInterposer{IdeaStore: real, onCall: 1, before: func() {
-		if _, err := real.Transition(idea.ID, store.StatusAccepted); err != nil {
+		if _, err := real.Mutate(idea.ID, true, func(i *store.Idea) error {
+			return i.TransitionTo(store.StatusAccepted, "accept")
+		}); err != nil {
 			t.Fatalf("concurrent accept: %v", err)
 		}
 	}}

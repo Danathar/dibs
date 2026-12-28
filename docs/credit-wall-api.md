@@ -209,7 +209,10 @@ that target is outside the current registry. `accepted` and `issue_launched`
 may launch; confirmation requires `accepted` or `issue_launched`. Neither
 acceptance nor launch alone qualifies an idea for the public wall. Offer,
 launch, and confirm-issue all return 400 while the idea's `moderationState`
-is not `approved`.
+is not `approved`. The state is checked again when the write commits, so an idea
+that is flagged, rejected, or sent back to review by an edit while a request is
+in flight does not move; a repo owner's in-flight accept or decline then returns
+404.
 
 ## Settlement writes
 

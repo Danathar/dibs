@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/hivecommons/dibs/pkg/auth"
 	"github.com/hivecommons/dibs/pkg/notify"
 	"github.com/hivecommons/dibs/pkg/registry"
 	"github.com/hivecommons/dibs/pkg/settle"
@@ -28,7 +27,7 @@ const (
 )
 
 // registerOfferRoutes mounts the matching/settlement/notification routes.
-func (a *API) registerOfferRoutes(mux *http.ServeMux, basePath string) {
+func (a *API) registerOfferRoutes(mux Router, basePath string) {
 	mux.HandleFunc("GET "+basePath+"/api/ideas/{id}/matches", a.handleIdeaMatches)
 	mux.HandleFunc("POST "+basePath+"/api/ideas/{id}/matches/seen", a.handleIdeaMatchesSeen)
 	mux.HandleFunc("POST "+basePath+"/api/ideas/{id}/offer", a.handleOffer)
@@ -187,6 +186,9 @@ func (a *API) handleOffer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	updated, err := a.Store.Mutate(idea.ID, true, func(i *store.Idea) error {
+		if err := requireApproved(i); err != nil {
+			return err
+		}
 		if o := i.OfferTo(rp.RepoID); o != nil && o.Status != store.OfferDeclined {
 			return &store.ValidationError{Msg: "already offered to this repo"}
 		}
@@ -224,6 +226,9 @@ func (a *API) offerExternal(w http.ResponseWriter, r *http.Request, idea *store.
 		return
 	}
 	updated, err := a.Store.Mutate(idea.ID, true, func(i *store.Idea) error {
+		if err := requireApproved(i); err != nil {
+			return err
+		}
 		if o := i.OfferTo(repoID); o != nil && o.Status != store.OfferDeclined {
 			return &store.ValidationError{Msg: "already offered to this repo"}
 		}
@@ -392,11 +397,10 @@ func (a *API) handleDecide(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A suppressed idea is invisible to the repo owner too — no acceptance,
-	// decline, or pass on content awaiting or failing review. The author
-	// (who may own the repo) and admins pass through.
+	// decline, or pass on content awaiting or failing review.
 	viewer := identity(r).Username
-	if !idea.ModerationApproved() && !strings.EqualFold(idea.Author, viewer) && !auth.IsAdmin(viewer) {
-		writeError(w, http.StatusNotFound, "idea not found")
+	if err := requireDecidable(idea, viewer); err != nil {
+		writeStoreError(w, r, err)
 		return
 	}
 	offer := idea.OfferTo(rp.RepoID)
@@ -423,6 +427,9 @@ func (a *API) handleDecide(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		updated, err := a.Store.Mutate(idea.ID, true, func(i *store.Idea) error {
+			if err := requireDecidable(i, viewer); err != nil {
+				return err
+			}
 			o := i.OfferTo(rp.RepoID)
 			if o == nil || o.Status != store.OfferPending || i.Status != store.StatusOffered {
 				return &store.ValidationError{Msg: "no pending offer from this idea"}
@@ -467,7 +474,11 @@ func (a *API) accept(w http.ResponseWriter, r *http.Request, idea *store.Idea, r
 		writeError(w, http.StatusBadRequest, "no pending offer from this idea")
 		return
 	}
+	viewer := identity(r).Username
 	updated, err := a.Store.Mutate(idea.ID, true, func(i *store.Idea) error {
+		if err := requireDecidable(i, viewer); err != nil {
+			return err
+		}
 		if o := i.OfferTo(rp.RepoID); o != nil && o.Status != store.OfferPending {
 			return &store.ValidationError{Msg: "no pending offer from this idea"}
 		}
@@ -523,6 +534,18 @@ func (a *API) accept(w http.ResponseWriter, r *http.Request, idea *store.Idea, r
 // legacySettle is the demoted token-based settlement: Dibs opens the
 // credited issue itself. Reachable only when DIBS_GITHUB_TOKEN is set.
 func (a *API) legacySettle(w http.ResponseWriter, r *http.Request, updated *store.Idea, rp *registry.RepoProfile) {
+	// The TLDR call between the accept and here can take seconds, and a filed
+	// GitHub issue is public and never revoked: look at the stored record
+	// again before opening one.
+	viewer := identity(r).Username
+	current, err := a.Store.Get(updated.ID)
+	if err == nil {
+		err = requireDecidable(current, viewer)
+	}
+	if err != nil {
+		writeStoreError(w, r, err)
+		return
+	}
 	a.notifyAdd(updated.Author, notify.KindAccepted,
 		rp.RepoID+" accepted “"+updated.Title+"”.", updated.ID, rp.RepoID)
 	issueURL, err := a.Settler.Settle(r.Context(), updated, rp.RepoID)
@@ -533,6 +556,9 @@ func (a *API) legacySettle(w http.ResponseWriter, r *http.Request, updated *stor
 		return
 	}
 	settled, err := a.Store.Mutate(updated.ID, true, func(i *store.Idea) error {
+		if err := requireDecidable(i, viewer); err != nil {
+			return err
+		}
 		if err := i.TransitionTo(store.StatusSettled, "settle"); err != nil {
 			return err
 		}
@@ -543,6 +569,9 @@ func (a *API) legacySettle(w http.ResponseWriter, r *http.Request, updated *stor
 		return nil
 	})
 	if err != nil {
+		// The issue is already open, and nothing else records its URL.
+		slog.Warn("api legacy settlement filed an issue but did not settle the idea",
+			"idea_id", updated.ID, "issue_url", issueURL, "err", err)
 		writeStoreError(w, r, err)
 		return
 	}

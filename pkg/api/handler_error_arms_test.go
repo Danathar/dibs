@@ -102,7 +102,7 @@ func TestLaunchStoreTransitionFailure(t *testing.T) {
 	if _, err := a.Store.Mutate(idea.ID, false, func(i *store.Idea) error { i.TargetRepo = "kubestellar/dibs"; return nil }); err != nil {
 		t.Fatalf("seed target: %v", err)
 	}
-	withFaultStore(a, "Transition")
+	withFaultStore(a, "Mutate")
 
 	rec := do(t, mux, ident("bob"), "POST", "/api/ideas/"+idea.ID+"/launch", `{}`)
 	want500(t, rec, "launch transition")

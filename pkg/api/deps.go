@@ -28,7 +28,6 @@ type IdeaStore interface {
 	Get(id string) (*store.Idea, error)
 	Update(idea *store.Idea) error
 	Mutate(id string, touch bool, fn func(*store.Idea) error) (*store.Idea, error)
-	Transition(id, to string) (*store.Idea, error)
 	Delete(id string) error
 	// Moderate applies an admin moderation decision with a revision-bound
 	// review event (see store.Store.Moderate).

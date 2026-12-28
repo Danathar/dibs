@@ -22,7 +22,7 @@ import (
 )
 
 // registerSettlement mounts the refine/launch/confirm routes.
-func (a *API) registerSettlement(mux *http.ServeMux, basePath string) {
+func (a *API) registerSettlement(mux Router, basePath string) {
 	mux.HandleFunc("POST "+basePath+"/api/refine", a.limited(ratelimit.OpRefine, a.handleRefine))
 	mux.HandleFunc("POST "+basePath+"/api/ideas/{id}/launch", a.handleLaunch)
 	mux.HandleFunc("POST "+basePath+"/api/ideas/{id}/confirm-issue", a.handleConfirmIssue)
@@ -129,11 +129,17 @@ func (a *API) handleLaunch(w http.ResponseWriter, r *http.Request) {
 	fullBody := settle.LaunchBodyFor(body, hiveManaged, idea.ID)
 	issueURL, truncated := settle.NewIssueURLFor(idea.TargetRepo, title, fullBody, hiveManaged, idea.ID)
 
-	if idea.Status != store.StatusIssueLaunched {
-		if _, err := a.Store.Transition(idea.ID, store.StatusIssueLaunched); err != nil {
-			writeStoreError(w, r, err)
-			return
+	// A relaunch changes nothing, so it does not touch UpdatedAt, but it still
+	// goes through Mutate: the moderation check has to see the stored record.
+	touch := idea.Status != store.StatusIssueLaunched
+	if _, err := a.Store.Mutate(idea.ID, touch, func(i *store.Idea) error {
+		if err := requireApproved(i); err != nil {
+			return err
 		}
+		return i.TransitionTo(store.StatusIssueLaunched, "launch")
+	}); err != nil {
+		writeStoreError(w, r, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"url":       issueURL,
@@ -188,6 +194,9 @@ func (a *API) handleConfirmIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	settled, err := a.Store.Mutate(idea.ID, true, func(i *store.Idea) error {
+		if err := requireApproved(i); err != nil {
+			return err
+		}
 		if err := i.TransitionTo(store.StatusSettled, "settle"); err != nil {
 			return err
 		}

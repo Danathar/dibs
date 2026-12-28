@@ -62,9 +62,17 @@ type API struct {
 	rematchSeq  int64
 }
 
+// Router is the route-registration surface Register needs. *http.ServeMux
+// satisfies it; the moderation race gate passes a recorder, because ServeMux
+// cannot list the patterns registered on it.
+type Router interface {
+	HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
+}
+
 // Register mounts the API routes onto mux under basePath — "" for the root,
-// or a normalized "/prefix" (e.g. "/ideas").
-func (a *API) Register(mux *http.ServeMux, basePath string) {
+// or a normalized "/prefix" (e.g. "/ideas"). Every non-GET route needs an
+// entry in moderation_race_gate_test.go.
+func (a *API) Register(mux Router, basePath string) {
 	mux.HandleFunc("GET "+basePath+"/api/me", a.handleMe)
 	mux.HandleFunc("GET "+basePath+"/api/me/stats", a.handleMyStats)
 	mux.HandleFunc("GET "+basePath+"/api/admin/ideas", a.handleAdminIdeas)
@@ -697,6 +705,28 @@ func moderationBlockMsg(idea *store.Idea) string {
 		return "idea was rejected by moderation — revise it to request a new review"
 	}
 	return ""
+}
+
+// requireApproved is moderationBlockMsg as an error, for use inside
+// Store.Mutate. The copy a handler loaded can predate an admin decision or an
+// edit that committed while the request was in flight, so every downstream
+// write checks the stored record again (hivecommons/dibs#800).
+func requireApproved(idea *store.Idea) error {
+	if msg := moderationBlockMsg(idea); msg != "" {
+		return &store.ValidationError{Msg: msg}
+	}
+	return nil
+}
+
+// requireDecidable refuses a repo-side decision on a suppressed idea with the
+// same not-found a missing idea gets. The author (who may own the repo) and
+// admins pass through. Like requireApproved, it runs again on the stored
+// record inside Store.Mutate.
+func requireDecidable(idea *store.Idea, viewer string) error {
+	if !idea.ModerationApproved() && !strings.EqualFold(idea.Author, viewer) && !auth.IsAdmin(viewer) {
+		return store.ErrNotFound
+	}
+	return nil
 }
 
 // offeredToCallerRepo reports whether the idea carries a standing (pending
