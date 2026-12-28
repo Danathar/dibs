@@ -534,6 +534,10 @@ func (a *API) accept(w http.ResponseWriter, r *http.Request, idea *store.Idea, r
 // legacySettle is the demoted token-based settlement: Dibs opens the
 // credited issue itself. Reachable only when DIBS_GITHUB_TOKEN is set.
 func (a *API) legacySettle(w http.ResponseWriter, r *http.Request, updated *store.Idea, rp *registry.RepoProfile) {
+	// The accept has committed, so the author hears of it even when the check
+	// below stops the settlement.
+	a.notifyAdd(updated.Author, notify.KindAccepted,
+		rp.RepoID+" accepted “"+updated.Title+"”.", updated.ID, rp.RepoID)
 	// The TLDR call between the accept and here can take seconds, and a filed
 	// GitHub issue is public and never revoked: look at the stored record
 	// again before opening one.
@@ -546,8 +550,6 @@ func (a *API) legacySettle(w http.ResponseWriter, r *http.Request, updated *stor
 		writeStoreError(w, r, err)
 		return
 	}
-	a.notifyAdd(updated.Author, notify.KindAccepted,
-		rp.RepoID+" accepted “"+updated.Title+"”.", updated.ID, rp.RepoID)
 	issueURL, err := a.Settler.Settle(r.Context(), updated, rp.RepoID)
 	if err != nil {
 		warning := "accepted, but opening the GitHub issue failed: " + err.Error()

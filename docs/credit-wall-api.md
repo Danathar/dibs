@@ -211,8 +211,9 @@ acceptance nor launch alone qualifies an idea for the public wall. Offer,
 launch, and confirm-issue all return 400 while the idea's `moderationState`
 is not `approved`. The state is checked again when the write commits, so an idea
 that is flagged, rejected, or sent back to review by an edit while a request is
-in flight does not move; a repo owner's in-flight accept, decline, or pass then
-returns 404.
+in flight does not move; a repo owner's in-flight accept or decline then returns
+404. As on a request sent after the rejection, a repo owner who is also the
+idea's author or a Dibs admin can still accept or decline it.
 
 ## Settlement writes
 

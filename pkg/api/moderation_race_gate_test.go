@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/dibs/pkg/auth"
+	"github.com/hivecommons/dibs/pkg/notify"
 	"github.com/hivecommons/dibs/pkg/settle"
 	"github.com/hivecommons/dibs/pkg/store"
 )
@@ -183,6 +184,9 @@ func TestModerationRaceGateCoversEveryWriteRoute(t *testing.T) {
 // stored idea exactly where the rejection put it.
 func TestModerationRejectionMidRequestHoldsIdea(t *testing.T) {
 	for _, c := range moderationRaceCases {
+		if c.body == "" && c.write == 0 {
+			t.Errorf("%s races nothing: set body or write", c.name)
+		}
 		if c.body != "" {
 			t.Run(c.name+"/during body read", func(t *testing.T) { runModerationRace(t, c, 0) })
 		}
@@ -318,11 +322,17 @@ func (s *rejectAfterFirstWrite) Mutate(id string, touch bool, fn func(*store.Ide
 }
 
 // TestLegacySettleFilesNoIssueForRejectedIdea: in token mode an idea rejected
-// between the accept and the GitHub call must not be published as an issue.
+// between the accept and the GitHub call must not be published as an issue. The
+// accept itself has committed, so its author is still told.
 func TestLegacySettleFilesNoIssueForRejectedIdea(t *testing.T) {
 	a, mux := newAPIFixture(t)
 	fake := &settle.Fake{}
 	a.Settler = &settle.Settler{GitHub: fake}
+	ntf, err := notify.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("notify.New: %v", err)
+	}
+	a.Notify = ntf
 	idea := mustCreate(t, a, "bob", "Raced", store.VisibilityPublic, store.StatusDraft)
 	real := a.Store
 	a.Store = &rejectAfterFirstWrite{IdeaStore: real, reject: func() { rejectIdea(t, real, idea.ID) }}
@@ -333,5 +343,8 @@ func TestLegacySettleFilesNoIssueForRejectedIdea(t *testing.T) {
 	}
 	if len(fake.Issues) != 0 {
 		t.Errorf("filed %d GitHub issues for a rejected idea, want 0", len(fake.Issues))
+	}
+	if got := ntf.ListByUser("bob", true); len(got) != 1 || got[0].Kind != notify.KindAccepted {
+		t.Errorf("author notifications = %+v, want one %q", got, notify.KindAccepted)
 	}
 }
