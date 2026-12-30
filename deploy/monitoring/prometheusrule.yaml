@@ -113,7 +113,7 @@ spec:
             summary: Dibs failed to roll back an idea write after a failed index write; memory and disk are divergent until a restart.
         - alert: DibsMatchLLMErrorRatio
           expr: |
-            sum by (op) (increase(dibs_match_llm_calls_total{outcome="llm_error"}[30m]))
+            sum by (op) (increase(dibs_match_llm_calls_total{outcome!="llm_ok"}[30m]))
               / sum by (op) (increase(dibs_match_llm_calls_total[30m])) > 0.5
             and sum by (op) (increase(dibs_match_llm_calls_total[30m])) >= 5
           for: 15m
