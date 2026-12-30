@@ -1,6 +1,6 @@
 {
-  "username": "user",
+  "avatar_url": "https://github.com/user.png",
   "display_name": "Recorded User",
   "email": "user@example.com",
-  "avatar_url": "https://github.com/user.png"
+  "username": "user"
 }
