@@ -13,6 +13,10 @@ the project is headed next.
   and recovery when an uploaded document is malformed.
 - Repository registry, credit-wall mechanics, notifications, and guided server
   flows covered by automated tests.
+- **Credit-wall integrations:** the [public read contract](docs/credit-wall-api.md#public-read-compatibility)
+  covers `GET /api/credits` and `GET /api/leaderboard` with compatibility
+  guarantees, a 90-day deprecation notice period, and HTTP contract tests.
+  Session, admin, and write routes remain Experimental.
 - A remote MCP endpoint at `https://dibs.hivecommons.dev/mcp`, so coding agents
   can submit and track ideas (`submit_idea`, `list_my_ideas`, `get_idea`,
   `list_repos`) and run the `recall_ideas` prompt. It is listed in the official
@@ -37,10 +41,6 @@ the project is headed next.
    ([#912](https://github.com/hivecommons/dibs/issues/912)).
 2. **Forge and repo coverage:** define what it takes to support issue hosts other than GitHub
    targets while growing the repository registry beyond hive-managed projects.
-3. **Credit-wall integrations:** the [consumer API reference](docs/credit-wall-api.md)
-   documents eligibility, settlement state, rewards, and current experimental
-   stability levels. Next, define compatibility guarantees and stabilize the
-   promises made to applications that consume this API.
 
 ## Deferred / non-goals
 
