@@ -11,15 +11,13 @@ recorded, **not** that the idea was implemented or its issue closed.
 - **Experimental:** implemented, but unversioned; fields and behavior may change.
   Consumers should pin a deployment revision, tolerate additional fields, and
   recheck this reference when upgrading.
-- **Stable:** reserved for a deliberately supported compatibility contract. No
-  endpoint in this reference is designated stable yet. Promotion should include
-  an agreed compatibility/deprecation policy and contract tests; documenting the
-  current schema alone does not make that promise.
+- **Stable:** clients can rely on the [public read contract](#public-read-compatibility)
+  across upgrades. Each Stable route must have HTTP contract tests.
 
 | Endpoint | Access | Stability | Purpose |
 |---|---|---|---|
-| `GET /api/credits` | Public | Experimental | Eligible credit-wall entries |
-| `GET /api/leaderboard` | Public | Experimental | Ranked aggregate rewards |
+| `GET /api/credits` | Public | Stable | Eligible credit-wall entries |
+| `GET /api/leaderboard` | Public | Stable | Ranked aggregate rewards |
 | `GET /api/me` | Session | Experimental | Caller identity |
 | `GET /api/me/stats` | Session | Experimental | Caller's lifecycle counts and rewards |
 | `GET /api/ideas?scope=mine` | Session | Experimental | Discover caller's idea IDs and states |
@@ -67,6 +65,27 @@ There is no pagination, cursor, webhook, or snapshot-consistency guarantee for
 these endpoints. Poll reads as needed; do not infer a deletion or loss of credit
 from a failed request.
 
+## Public read compatibility
+
+The Stable contract covers anonymous GET requests to
+[`/api/credits`](#get-apicredits) and [`/api/leaderboard`](#get-apileaderboard),
+including deployments with a base path. It preserves the success status and
+media type, the named array envelopes (including `[]` for empty results), and
+the documented eligibility, ordering, and privacy rules.
+
+Schema changes are additive only. Existing fields keep their names, types,
+meanings, and required or optional status, including fields inside `level`
+and `badges`. Clients should ignore unfamiliar fields at every level and
+handle absent `symbol` and `tldr`. The leaderboard reports the current score,
+level, and badges. Point values, level thresholds, badge definitions, and
+display text can change as the reward rules evolve.
+
+Before removing a route or making an incompatible change, maintainers must
+publish a deprecation notice in this reference **at least 90 calendar days**
+in advance. The notice must name the affected route or fields, describe the
+change, give the earliest effective date, and explain how to migrate. Keep
+the existing contract available throughout the notice period.
+
 ## Eligibility and the public wall
 
 ### `GET /api/credits`
@@ -85,7 +104,7 @@ CreditEntry = {
 Example:
 
 ```json
-{"credits":[{"author":"octocat","authorDisplay":"Octocat","title":"Improve onboarding","symbol":"$ONBOARD","repoID":"example/project","issueURL":"https://github.com/example/project/issues/42","settledAt":"2026-10-01T12:00:00Z"}]}
+{"credits":[{"author":"octocat","authorDisplay":"Octocat","title":"Improve onboarding","symbol":"ONBOARDING","repoID":"example/project","issueURL":"https://github.com/example/project/issues/42","settledAt":"2026-10-01T12:00:00Z"}]}
 ```
 
 An idea is eligible exactly when its stored `status` is `settled` and its
@@ -347,7 +366,7 @@ LeaderboardEntry = {
 }
 ```
 
-Only authors with at least one settled idea are listed. Rank is one-based;
+Only authors with at least one approved, settled idea are listed. Rank is one-based;
 ordering is score descending, then settled count descending, then author
 ascending. Scores and badges derive from **all** that author's ideas, not just
 settled/public ones — but never from moderation-suppressed ideas, which leave
@@ -355,7 +374,7 @@ the leaderboard (and the counts) until reapproved. This exposes aggregates,
 never private titles or bodies.
 It does not expose `nextLevel`, `toNext`, or `pct`.
 
-Current reward rules (experimental, not financial entitlements):
+Current reward rules (these can change and carry no financial entitlements):
 
 - Each idea earns 10 points for existing, plus 25 for offers/non-draft state,
   plus 50 for accepted/launched/settled state, plus 100 for settled: 185 total
@@ -370,6 +389,8 @@ thresholds. Rules and derivation are implemented in [`pkg/game`](../pkg/game/gam
 
 ## Implementation and regression references
 
+- Public read contract: [HTTP consumer tests](../pkg/server/credit_wall_contract_test.go)
+  exercise both routes without a session, independently of the server's response types.
 - Public wall/rewards: [`pkg/api/credits.go`](../pkg/api/credits.go),
   [`pkg/server/credits_test.go`](../pkg/server/credits_test.go).
 - Settlement writes: [`pkg/api/settlement.go`](../pkg/api/settlement.go),
