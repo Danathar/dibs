@@ -186,11 +186,11 @@ before moderation existed report `moderationState: "approved"`.
 
 The field scoping for a reader who is not the author has the same single
 owner as the read-access rule: `store.Idea.ViewFor` drops the author-only
-state (match suggestions, swiped repos, the review trail, and the
-suggestions-seen stamp) and scopes offers to the decided ones plus the
-viewer's own pending ones. Both the HTTP detail route and the MCP `get_idea`
-tool build their responses from that projection, each keeping its own output
-shape.
+state (match suggestions, swiped repos, the review trail, the
+suggestions-seen stamp, and the actionable-detail hint) and scopes offers
+to the decided ones plus the viewer's own pending ones. Both the HTTP detail
+route and the MCP `get_idea` tool build their responses from that
+projection, each keeping its own output shape.
 
 ## Moderation
 
@@ -225,6 +225,16 @@ to reconsideration is revision: editing a flagged or rejected idea returns it
 to `pending` for a fresh review. The admin review queue is
 `GET /api/admin/ideas?moderation=pending` (also `approved`, `flagged`,
 `rejected`; omit the parameter for everything).
+
+Each admin row also carries `actionableDetail`, a deterministic writing hint:
+`{"state":"complete"}` when the title is nonempty and the body has nonempty
+`Problem` and `Proposed change` Markdown sections, otherwise
+`{"state":"needs_detail","missing":[...]}` naming the absent parts (`Title`,
+`Problem`, `Proposed change`). `?detail=complete|needs_detail` filters on it,
+combinable with `?moderation=`. The author sees the same field on their own
+ideas, and `POST /api/refine` returns it for the submitted (pre-refinement)
+text; no one else sees it. It is a hint only: it never approves, rejects,
+reorders, or changes quotas.
 
 This is a projection, not the entire idea schema: responses also include
 matching and display data. The full JSON model is in
